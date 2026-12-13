@@ -15,48 +15,27 @@
       "tv": "https://bingeapi.st/embed/tv/{id}/{season}/{episode}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0"
     },
     {
-      "name": "VidFast",
+      "name": "EmbedWave",
       "sandbox": false,
       "referrer": "no-referrer",
-      "movie": "https://vidfast.pro/movie/{id}?autoPlay={autoplay}&theme=DC3545",
-      "tv": "https://vidfast.pro/tv/{id}/{season}/{episode}?autoPlay={autoplay}&theme=DC3545"
+      "movie": "https://embedwave.cc/embed/movie/{id}?autoplay={autoplay}",
+      "tv": "https://embedwave.cc/embed/tv/{id}/{season}/{episode}?autoplay={autoplay}"
     },
     {
-      "name": "CineSrc",
+      "name": "VexEmbed",
       "sandbox": false,
       "referrer": "no-referrer",
-      "movie": "https://cinesrc.st/embed/movie/{id}",
-      "tv": "https://cinesrc.st/embed/tv/{id}/{season}/{episode}"
-    },
-    {
-      "name": "VixSrc",
-      "sandbox": false,
-      "referrer": "no-referrer",
-      "movie": "https://vixsrc.to/movie/{id}?primaryColor=DC3545&autoplay={autoplay}",
-      "tv": "https://vixsrc.to/tv/{id}/{season}/{episode}?primaryColor=DC3545&autoplay={autoplay}"
+      "movie": "https://vexembed.cyou/movie/{id}?color=DC3545",
+      "tv": "https://vexembed.cyou/tv/{id}/{season}/{episode}?color=DC3545"
     }
   ],
   "backups": [
     {
-      "name": "VidLink",
-      "sandbox": false,
+      "name": "VidCore",
+      "sandbox": true,
       "referrer": "no-referrer",
-      "movie": "https://vidlink.pro/movie/{id}?primaryColor=DC3545&autoplay={autoplay}",
-      "tv": "https://vidlink.pro/tv/{id}/{season}/{episode}?primaryColor=DC3545&autoplay={autoplay}"
-    },
-    {
-      "name": "VidSrc",
-      "sandbox": false,
-      "referrer": "no-referrer",
-      "movie": "https://vidsrc.xyz/embed/movie/{id}",
-      "tv": "https://vidsrc.xyz/embed/tv/{id}/{season}/{episode}"
-    },
-    {
-      "name": "AutoEmbed",
-      "sandbox": false,
-      "referrer": "no-referrer",
-      "movie": "https://player.autoembed.cc/embed/movie/{id}",
-      "tv": "https://player.autoembed.cc/embed/tv/{id}/{season}/{episode}"
+      "movie": "https://vidcore.org/embed/movie/{id}?theme=DC3545&autoplay={autoplay}&startAt={start}",
+      "tv": "https://vidcore.org/embed/tv/{id}/{season}/{episode}?theme=DC3545&autoplay={autoplay}&startAt={start}"
     }
   ]
 }
