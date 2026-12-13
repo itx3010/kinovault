@@ -913,7 +913,28 @@ export async function staticResolveImdbId(
   };
 }
 
-function loadStaticServersConfig(): { source: string; config: RawServersConfig } {
+let publicServersCache: RawServersConfig | null = null;
+
+async function fetchPublicServersConfig(): Promise<RawServersConfig | null> {
+  if (publicServersCache) return publicServersCache;
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}servers.json`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const parsed = (await res.json()) as Partial<RawServersConfig>;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.servers) || parsed.servers.length === 0) {
+      return null;
+    }
+    publicServersCache = {
+      servers: parsed.servers,
+      backups: Array.isArray(parsed.backups) ? parsed.backups : []
+    };
+    return publicServersCache;
+  } catch {
+    return null;
+  }
+}
+
+async function loadStaticServersConfig(): Promise<{ source: string; config: RawServersConfig }> {
   const saved = readStorage(SERVERS_JSON_STORAGE).trim();
   if (saved) {
     try {
@@ -929,6 +950,12 @@ function loadStaticServersConfig(): { source: string; config: RawServersConfig }
       return { source: 'default', config: DEFAULT_SERVERS_CONFIG };
     }
   }
+
+  const publicConfig = await fetchPublicServersConfig();
+  if (publicConfig) {
+    return { source: 'servers.json', config: publicConfig };
+  }
+
   const baseUrl = normalizeHttpUrl(readStorage(PLAYER_BASE_STORAGE) || 'https://example.com');
   return {
     source: 'default',
@@ -977,13 +1004,13 @@ function normalizeServerList(entries: RawServerEntry[], type: MediaType, tokens:
       name: String(entry.name || `Server ${results.length + 1}`).trim(),
       url,
       referrer: sanitizeReferrer(entry.referrer),
-      sandbox: typeof entry.sandbox === 'boolean' ? entry.sandbox : true
+      sandbox: typeof entry.sandbox === 'boolean' ? entry.sandbox : false
     });
   }
   return results;
 }
 
-export function staticResolvePlayerUrls(params: {
+export async function staticResolvePlayerUrls(params: {
   type: MediaType;
   id: string;
   season?: number;
@@ -992,7 +1019,7 @@ export function staticResolvePlayerUrls(params: {
   start?: number;
   title?: string;
   uiScale?: string;
-}): PlayerResolveResponse {
+}): Promise<PlayerResolveResponse> {
   const cleanType: MediaType = params.type === 'tv' ? 'tv' : 'movie';
   const safeSeason = Math.max(1, Math.min(99, Math.floor(Number(params.season)) || 1));
   const safeEpisode = Math.max(1, Math.min(999, Math.floor(Number(params.episode)) || 1));
@@ -1012,7 +1039,7 @@ export function staticResolvePlayerUrls(params: {
     uiScale: safeUiScale
   };
 
-  const { source, config } = loadStaticServersConfig();
+  const { source, config } = await loadStaticServersConfig();
   return {
     configSource: source,
     type: cleanType,
