@@ -14,6 +14,7 @@ import type {
 
 export const isStaticMode = import.meta.env.VITE_STATIC_MODE === 'true';
 
+const BUILD_TMDB_KEY = String(import.meta.env.VITE_TMDB_API_KEY || '').trim();
 const TMDB_KEY_STORAGE = 'kinovault:tmdb_key';
 const PLAYER_BASE_STORAGE = 'kinovault:player_base_url';
 const SERVERS_JSON_STORAGE = 'kinovault:servers_json';
@@ -177,7 +178,11 @@ function normalizeHttpUrl(raw: string): string {
 }
 
 export function getSavedStaticTmdbKey(): string {
-  return readStorage(TMDB_KEY_STORAGE).trim();
+  return readStorage(TMDB_KEY_STORAGE).trim() || BUILD_TMDB_KEY;
+}
+
+export function hasStaticTmdbOverride(): boolean {
+  return Boolean(readStorage(TMDB_KEY_STORAGE).trim());
 }
 
 export function hasSavedStaticTmdbKey(): boolean {
@@ -219,8 +224,10 @@ function isBearerToken(key: string): boolean {
 }
 
 export function buildStaticProviderStatus(): ProviderStatus {
-  const key = getSavedStaticTmdbKey();
+  const overrideKey = readStorage(TMDB_KEY_STORAGE).trim();
+  const key = overrideKey || BUILD_TMDB_KEY;
   const hasTmdb = Boolean(key);
+  const keyKind = isBearerToken(key) ? 'v4 Token' : 'v3 Key';
   return {
     watchProvider: {
       id: 'internet-archive',
@@ -232,7 +239,7 @@ export function buildStaticProviderStatus(): ProviderStatus {
       ? {
           id: 'tmdb',
           name: 'TMDB API',
-          mode: isBearerToken(key) ? 'Browser v4 Token' : 'Browser v3 Key',
+          mode: overrideKey ? `Browser Override (${keyKind})` : `Build Env (${keyKind})`,
           active: true
         }
       : {

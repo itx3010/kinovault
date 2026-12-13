@@ -1,6 +1,7 @@
 import {
   buildStaticProviderStatus,
   hasSavedStaticTmdbKey,
+  hasStaticTmdbOverride,
   isStaticMode,
   loadStaticPlayerConfig,
   saveStaticPlayerConfig,
@@ -28,7 +29,13 @@ import type {
   WatchSort
 } from './types';
 
-export { hasSavedStaticTmdbKey, isStaticMode, loadStaticPlayerConfig, saveStaticPlayerConfig };
+export {
+  hasSavedStaticTmdbKey,
+  hasStaticTmdbOverride,
+  isStaticMode,
+  loadStaticPlayerConfig,
+  saveStaticPlayerConfig
+};
 
 async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, { signal, headers: { Accept: 'application/json' } });

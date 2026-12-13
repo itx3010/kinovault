@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CheckCircle2, KeyRound, Loader2, Server, X } from 'lucide-react';
 import {
+  hasStaticTmdbOverride,
   isStaticMode,
   loadStaticPlayerConfig,
   saveStaticPlayerConfig,
@@ -57,7 +58,11 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
     try {
       const res = await saveTmdbKey('');
       onUpdated(res.status);
-      setSuccess('Cleared TMDB key.');
+      setSuccess(
+        res.status.tmdbConfigured
+          ? 'Removed browser override. Using default build TMDB key.'
+          : 'Cleared TMDB key.'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to clear API key.');
     } finally {
@@ -172,14 +177,14 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
               {submitting ? <Loader2 size={15} className="spin" /> : null}
               Verify & Save Key
             </button>
-            {status?.tmdbConfigured ? (
+            {(!isStaticMode && status?.tmdbConfigured) || (isStaticMode && hasStaticTmdbOverride()) ? (
               <button
                 type="button"
                 className="btn btn-danger-outline"
                 disabled={submitting}
                 onClick={handleClear}
               >
-                Remove Key
+                {isStaticMode ? 'Remove Override' : 'Remove Key'}
               </button>
             ) : null}
           </div>
