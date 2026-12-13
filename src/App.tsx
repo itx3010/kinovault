@@ -24,6 +24,8 @@ import {
   fetchTmdbDiscover,
   fetchTmdbTrending,
   fetchWatchMovies,
+  hasSavedStaticTmdbKey,
+  isStaticMode,
   searchTmdbCatalog,
   searchWatchMovies
 } from './api';
@@ -68,7 +70,9 @@ const DEFAULT_TMDB_FILTERS: TmdbFilterItem[] = [
 
 export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
-  const [catalogSource, setCatalogSource] = useState<CatalogSource>('tmdb');
+  const [catalogSource, setCatalogSource] = useState<CatalogSource>(() =>
+    isStaticMode && !hasSavedStaticTmdbKey() ? 'archive' : 'tmdb'
+  );
   const [tab, setTab] = useState<CatalogTab>('catalog');
   const [tmdbFilterId, setTmdbFilterId] = useState('trending');
   const [watchGenre, setWatchGenre] = useState('featured');

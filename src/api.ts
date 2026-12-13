@@ -1,3 +1,21 @@
+import {
+  buildStaticProviderStatus,
+  hasSavedStaticTmdbKey,
+  isStaticMode,
+  loadStaticPlayerConfig,
+  saveStaticPlayerConfig,
+  staticFetchGenres,
+  staticFetchTmdbDetail,
+  staticFetchTmdbDiscover,
+  staticFetchTmdbTrending,
+  staticFetchWatchDetail,
+  staticFetchWatchMovies,
+  staticResolveImdbId,
+  staticResolvePlayerUrls,
+  staticSaveTmdbKey,
+  staticSearchTmdbCatalog,
+  staticSearchWatchMovies
+} from './staticApi';
 import type {
   GenresResponse,
   ImdbResolveResult,
@@ -10,6 +28,8 @@ import type {
   WatchSort
 } from './types';
 
+export { hasSavedStaticTmdbKey, isStaticMode, loadStaticPlayerConfig, saveStaticPlayerConfig };
+
 async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, { signal, headers: { Accept: 'application/json' } });
   const data = await res.json().catch(() => ({}));
@@ -20,14 +40,17 @@ async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
 }
 
 export function fetchGenres(signal?: AbortSignal): Promise<GenresResponse> {
+  if (isStaticMode) return Promise.resolve(staticFetchGenres());
   return apiGet<GenresResponse>('/api/genres', signal);
 }
 
 export function fetchProviderStatus(signal?: AbortSignal): Promise<ProviderStatus> {
+  if (isStaticMode) return Promise.resolve(buildStaticProviderStatus());
   return apiGet<ProviderStatus>('/api/provider', signal);
 }
 
 export async function saveTmdbKey(tmdbKey: string): Promise<{ ok: boolean; status: ProviderStatus }> {
+  if (isStaticMode) return staticSaveTmdbKey(tmdbKey);
   const res = await fetch('/api/provider', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -44,6 +67,7 @@ export function fetchWatchMovies(
   params: { genre: string; sort: WatchSort; page: number; limit?: number },
   signal?: AbortSignal
 ): Promise<MovieListResponse> {
+  if (isStaticMode) return staticFetchWatchMovies(params, signal);
   const sp = new URLSearchParams({
     genre: params.genre,
     sort: params.sort,
@@ -58,15 +82,18 @@ export function searchWatchMovies(
   page = 1,
   signal?: AbortSignal
 ): Promise<MovieListResponse> {
+  if (isStaticMode) return staticSearchWatchMovies(query, page, signal);
   const sp = new URLSearchParams({ q: query, page: String(page), limit: '24' });
   return apiGet<MovieListResponse>(`/api/watch/search?${sp.toString()}`, signal);
 }
 
 export function fetchWatchDetail(id: string, signal?: AbortSignal): Promise<MovieDetail> {
+  if (isStaticMode) return staticFetchWatchDetail(id, signal);
   return apiGet<MovieDetail>(`/api/watch/movie/${encodeURIComponent(id)}`, signal);
 }
 
 export function fetchTmdbTrending(page = 1, signal?: AbortSignal): Promise<MovieListResponse> {
+  if (isStaticMode) return staticFetchTmdbTrending(page, signal);
   const sp = new URLSearchParams({ page: String(page) });
   return apiGet<MovieListResponse>(`/api/tmdb/trending?${sp.toString()}`, signal);
 }
@@ -75,6 +102,7 @@ export function fetchTmdbDiscover(
   params: { type: MediaType; genre?: string | number | null; sort?: string; page?: number },
   signal?: AbortSignal
 ): Promise<MovieListResponse> {
+  if (isStaticMode) return staticFetchTmdbDiscover(params, signal);
   const sp = new URLSearchParams({
     type: params.type,
     page: String(params.page ?? 1)
@@ -89,6 +117,7 @@ export function searchTmdbCatalog(
   page = 1,
   signal?: AbortSignal
 ): Promise<MovieListResponse> {
+  if (isStaticMode) return staticSearchTmdbCatalog(query, page, signal);
   const sp = new URLSearchParams({ q: query, page: String(page) });
   return apiGet<MovieListResponse>(`/api/tmdb/search?${sp.toString()}`, signal);
 }
@@ -98,6 +127,7 @@ export function fetchTmdbDetail(
   id: string,
   signal?: AbortSignal
 ): Promise<MovieDetail> {
+  if (isStaticMode) return staticFetchTmdbDetail(type, id, signal);
   return apiGet<MovieDetail>(`/api/tmdb/detail/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, signal);
 }
 
@@ -114,6 +144,7 @@ export function resolvePlayerUrls(
   },
   signal?: AbortSignal
 ): Promise<PlayerResolveResponse> {
+  if (isStaticMode) return Promise.resolve(staticResolvePlayerUrls(params));
   const sp = new URLSearchParams({
     type: params.type,
     id: params.id,
@@ -140,6 +171,7 @@ export async function resolveImdbId(
   overrideTmdbKey?: string,
   signal?: AbortSignal
 ): Promise<ImdbResolveResult> {
+  if (isStaticMode) return staticResolveImdbId(imdbId, overrideTmdbKey, signal);
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (overrideTmdbKey && overrideTmdbKey.trim()) {
     headers['X-TMDB-Key'] = overrideTmdbKey.trim();

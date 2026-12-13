@@ -1,6 +1,11 @@
 import { useState } from 'react';
-import { CheckCircle2, KeyRound, Loader2, X } from 'lucide-react';
-import { saveTmdbKey } from '../api';
+import { CheckCircle2, KeyRound, Loader2, Server, X } from 'lucide-react';
+import {
+  isStaticMode,
+  loadStaticPlayerConfig,
+  saveStaticPlayerConfig,
+  saveTmdbKey
+} from '../api';
 import type { ProviderStatus } from '../types';
 
 interface ProviderSettingsModalProps {
@@ -10,10 +15,17 @@ interface ProviderSettingsModalProps {
 }
 
 export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSettingsModalProps) {
+  const initialPlayer = isStaticMode ? loadStaticPlayerConfig() : { playerBaseUrl: 'https://example.com', serversJson: '' };
+
   const [tmdbKey, setTmdbKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  const [playerBaseUrl, setPlayerBaseUrl] = useState(initialPlayer.playerBaseUrl);
+  const [serversJson, setServersJson] = useState(initialPlayer.serversJson);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+  const [playerSuccess, setPlayerSuccess] = useState<string | null>(null);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,8 +38,10 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
       setTmdbKey('');
       setSuccess(
         res.status.tmdbConfigured
-          ? 'TMDB API key verified and saved to .env.'
-          : 'Switched back to keyless Apple TV + IMDb live feed.'
+          ? isStaticMode
+            ? 'TMDB API key verified and saved locally in this browser.'
+            : 'TMDB API key verified and saved to .env.'
+          : 'Cleared TMDB key.'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to verify API key.');
@@ -43,12 +57,35 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
     try {
       const res = await saveTmdbKey('');
       onUpdated(res.status);
-      setSuccess('Cleared TMDB key. Running on keyless live movie feeds.');
+      setSuccess('Cleared TMDB key.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to clear API key.');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSavePlayerConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    setPlayerError(null);
+    setPlayerSuccess(null);
+    try {
+      const nextStatus = saveStaticPlayerConfig({ playerBaseUrl, serversJson });
+      onUpdated(nextStatus);
+      setPlayerSuccess('Player configuration saved locally in this browser.');
+    } catch (err) {
+      setPlayerError(err instanceof Error ? err.message : 'Invalid player configuration.');
+    }
+  };
+
+  const handleResetPlayerConfig = () => {
+    setPlayerError(null);
+    setPlayerSuccess(null);
+    const nextStatus = saveStaticPlayerConfig({ playerBaseUrl: 'https://example.com', serversJson: '' });
+    setPlayerBaseUrl('https://example.com');
+    setServersJson('');
+    onUpdated(nextStatus);
+    setPlayerSuccess('Reset player sources to default placeholders.');
   };
 
   return (
@@ -91,25 +128,27 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
           <div className="provider-row">
             <div>
               <div className="provider-row-name">
-                {status?.releasesProvider.name || 'Apple TV + IMDb Live Feed'}
+                {status?.releasesProvider.name || 'TMDB API'}
               </div>
               <div className="provider-row-mode">
-                {status?.releasesProvider.mode || 'Keyless Live Feed'}
+                {status?.releasesProvider.mode || 'Add your TMDB API key'}
               </div>
             </div>
             <span className="status-badge">
               <span className="live-dot" />
-              Active
+              {status?.tmdbConfigured ? 'Active' : 'Setup'}
             </span>
           </div>
         </div>
 
         <form onSubmit={handleSave} className="field-group">
           <label htmlFor="tmdb-key-input" className="field-label">
-            Optional TMDB API Key (v3 key or v4 Read Access Token)
+            TMDB API Key (v3 key or v4 Read Access Token)
           </label>
           <span className="field-help">
-            No key is required to stream full movies or browse live releases. Add a free TMDB key anytime to unlock TMDB trending charts, full cast lists, and YouTube trailers.
+            {isStaticMode
+              ? 'Stored only in your browser (localStorage) — never uploaded to GitHub. Unlocks live TMDB trending, search, and IMDb lookup.'
+              : 'Add a free TMDB key to unlock TMDB trending charts, multi-search, full cast lists, and IMDb lookup.'}
           </span>
           <input
             id="tmdb-key-input"
@@ -130,7 +169,7 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
 
           <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
             <button type="submit" className="btn btn-primary" disabled={submitting || !tmdbKey.trim()}>
-              {submitting ? <Loader2 size={15} /> : null}
+              {submitting ? <Loader2 size={15} className="spin" /> : null}
               Verify & Save Key
             </button>
             {status?.tmdbConfigured ? (
@@ -145,6 +184,51 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
             ) : null}
           </div>
         </form>
+
+        {isStaticMode ? (
+          <form onSubmit={handleSavePlayerConfig} className="field-group settings-divider">
+            <label htmlFor="player-base-input" className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Server size={14} />
+              Player Sources (Browser Only)
+            </label>
+            <span className="field-help">
+              Optional private config stored only in this browser. Paste your servers JSON matching <code>server/servers.example.json</code> or set a default player base URL.
+            </span>
+            <input
+              id="player-base-input"
+              type="url"
+              value={playerBaseUrl}
+              onChange={(e) => setPlayerBaseUrl(e.target.value)}
+              placeholder="https://example.com"
+              className="field-input"
+              autoComplete="off"
+            />
+            <textarea
+              id="player-servers-json"
+              value={serversJson}
+              onChange={(e) => setServersJson(e.target.value)}
+              placeholder='{"servers":[{"name":"Server 1","movie":"https://example.com/movie/{id}","tv":"https://example.com/tv/{id}/{season}/{episode}"}],"backups":[]}'
+              className={`field-textarea${playerError ? ' error' : ''}`}
+              rows={4}
+              spellCheck={false}
+            />
+            {playerError ? <div className="field-error">{playerError}</div> : null}
+            {playerSuccess ? (
+              <div className="field-success" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <CheckCircle2 size={14} />
+                {playerSuccess}
+              </div>
+            ) : null}
+            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+              <button type="submit" className="btn btn-secondary">
+                Save Player Config
+              </button>
+              <button type="button" className="btn btn-danger-outline" onClick={handleResetPlayerConfig}>
+                Reset
+              </button>
+            </div>
+          </form>
+        ) : null}
       </div>
     </div>
   );

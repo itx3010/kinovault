@@ -2,7 +2,16 @@
 
 Movie and TV discovery web app with unified TMDB catalog/search, Internet Archive public-domain full-length movie streaming, IMDb-to-TMDB resolution, and a JSON-configurable multi-server 16:9 cinema player.
 
-## Setup
+## Live Demo (GitHub Pages)
+
+Access the hosted web app directly at:
+**https://itx3010.github.io/kinovault/**
+
+- **Public-domain full movies** (Internet Archive) stream immediately with no API key required.
+- **TMDB catalog, search & IMDb resolver**: click the top-right provider badge and paste your own TMDB API key — it is saved only in your browser's `localStorage` and never stored in the repository.
+- **Custom player sources**: configure `PLAYER_BASE_URL` or your own servers JSON in the browser-local settings dialog.
+
+## Local Setup
 
 1. Install dependencies:
    ```bash
