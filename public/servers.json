@@ -1,71 +1,62 @@
 {
   "servers": [
     {
+      "name": "BingeAPI",
+      "sandbox": false,
+      "referrer": "no-referrer",
+      "movie": "https://bingeapi.st/embed/movie/{id}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0",
+      "tv": "https://bingeapi.st/embed/tv/{id}/{season}/{episode}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0"
+    },
+    {
       "name": "VidRift",
-      "kind": "vidrift",
       "sandbox": true,
-      "movie": "https://embed.vidrift.net/embed/movie/{id}?title={title}&brand=KinoVault&brandColor=DC3545&uiScale={uiScale}&hide=lock,pip&autoplay={autoplayBit}",
-      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?title={title}&brand=KinoVault&brandColor=DC3545&uiScale={uiScale}&hide=lock,pip&autoplay={autoplayBit}",
-      "referrer": "strict-origin-when-cross-origin"
+      "referrer": "no-referrer",
+      "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}",
+      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}"
     },
     {
       "name": "VidFast",
-      "kind": "vidfast",
       "sandbox": false,
-      "movie": "https://vidfast.vc/movie/{id}?theme=DC3545&title=false&poster=false&hideServer=true&autoPlay={autoplay}&startAt={start}",
-      "tv": "https://vidfast.vc/tv/{id}/{season}/{episode}?theme=DC3545&title=false&poster=false&hideServer=true&autoPlay={autoplay}&nextButton=true&autoNext={autoplay}&startAt={start}"
+      "referrer": "no-referrer",
+      "movie": "https://vidfast.pro/movie/{id}?autoPlay={autoplay}&theme=DC3545",
+      "tv": "https://vidfast.pro/tv/{id}/{season}/{episode}?autoPlay={autoplay}&theme=DC3545"
     },
     {
       "name": "CineSrc",
-      "kind": "cinesrc",
       "sandbox": false,
-      "movie": "https://cinesrc.st/embed/movie/{id}?color=%23DC3545&autoplay={autoplay}&continueprompt=false&t={start}",
-      "tv": "https://cinesrc.st/embed/tv/{id}?s={season}&e={episode}&color=%23DC3545&autonext=false&autoplay={autoplay}&continueprompt=false&t={start}"
+      "referrer": "no-referrer",
+      "movie": "https://cinesrc.st/embed/movie/{id}",
+      "tv": "https://cinesrc.st/embed/tv/{id}/{season}/{episode}"
     },
     {
       "name": "VixSrc",
-      "kind": "vixsrc",
       "sandbox": false,
-      "movie": "https://vixsrc.to/movie/{id}?primaryColor=DC3545&secondaryColor=170000&autoplay={autoplay}&startAt={start}",
-      "tv": "https://vixsrc.to/tv/{id}/{season}/{episode}?primaryColor=DC3545&secondaryColor=170000&autoplay={autoplay}&startAt={start}",
-      "referrer": "origin"
-    },
-    {
-      "name": "Vidy",
-      "kind": "vidy",
-      "sandbox": false,
-      "movie": "https://vidy.st/movie/{id}?color=DC2626&autoplay={autoplay}&progress={start}",
-      "tv": "https://vidy.st/tv/{id}/{season}/{episode}?color=DC2626&autoplay={autoplay}&nextEpisode=true&episodeSelector=true&progress={start}"
+      "referrer": "no-referrer",
+      "movie": "https://vixsrc.to/movie/{id}?primaryColor=DC3545&autoplay={autoplay}",
+      "tv": "https://vixsrc.to/tv/{id}/{season}/{episode}?primaryColor=DC3545&autoplay={autoplay}"
     }
   ],
   "backups": [
     {
-      "name": "VidNest",
-      "kind": "vidnest",
+      "name": "VidLink",
       "sandbox": false,
-      "movie": "https://vidnest.fun/movie/{id}?startAt={start}",
-      "tv": "https://vidnest.fun/tv/{id}/{season}/{episode}?startAt={start}"
+      "referrer": "no-referrer",
+      "movie": "https://vidlink.pro/movie/{id}?primaryColor=DC3545&autoplay={autoplay}",
+      "tv": "https://vidlink.pro/tv/{id}/{season}/{episode}?primaryColor=DC3545&autoplay={autoplay}"
     },
     {
-      "name": "VidStuck",
-      "kind": "none",
+      "name": "VidSrc",
       "sandbox": false,
-      "movie": "https://vidstuck.cc/embed/movie/{id}",
-      "tv": "https://vidstuck.cc/embed/tv/{id}/{season}/{episode}"
+      "referrer": "no-referrer",
+      "movie": "https://vidsrc.xyz/embed/movie/{id}",
+      "tv": "https://vidsrc.xyz/embed/tv/{id}/{season}/{episode}"
     },
     {
-      "name": "VidRock",
-      "kind": "events",
+      "name": "AutoEmbed",
       "sandbox": false,
-      "movie": "https://vidrock.to/movie/{id}?autoplay={autoplay}&download=false",
-      "tv": "https://vidrock.to/tv/{id}/{season}/{episode}?autoplay={autoplay}&autonext={autoplay}&nextbutton=true&episodeselector=false&download=false"
-    },
-    {
-      "name": "VidBolt",
-      "kind": "vidbolt",
-      "sandbox": false,
-      "movie": "https://vidbolt.xyz/movie/{id}?theme=DC3545&autoPlay={autoplay}&startAt={start}",
-      "tv": "https://vidbolt.xyz/tv/{id}/{season}/{episode}?theme=DC3545&nextEpisodeButton=false&episodesButton=false&autoPlay={autoplay}&startAt={start}"
+      "referrer": "no-referrer",
+      "movie": "https://player.autoembed.cc/embed/movie/{id}",
+      "tv": "https://player.autoembed.cc/embed/tv/{id}/{season}/{episode}"
     }
   ]
 }
