@@ -1,0 +1,27 @@
+{
+  "servers": [
+    {
+      "name": "Server 1",
+      "movie": "https://example.com/movie/{id}?autoplay={autoplay}&start={start}",
+      "tv": "https://example.com/tv/{id}/{season}/{episode}?autoplay={autoplay}&start={start}",
+      "referrer": "no-referrer",
+      "sandbox": true
+    },
+    {
+      "name": "Server 2",
+      "movie": "https://example.com/embed/movie/{id}?auto={autoplayBit}&title={title}",
+      "tv": "https://example.com/embed/tv/{id}/{season}/{episode}?auto={autoplayBit}&title={title}",
+      "referrer": "origin",
+      "sandbox": true
+    }
+  ],
+  "backups": [
+    {
+      "name": "Backup 1",
+      "movie": "https://example.com/backup/movie/{id}?scale={uiScale}",
+      "tv": "https://example.com/backup/tv/{id}/{season}/{episode}?scale={uiScale}",
+      "referrer": "no-referrer",
+      "sandbox": true
+    }
+  ]
+}
