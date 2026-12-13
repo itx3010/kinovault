@@ -1,18 +1,18 @@
 {
   "servers": [
     {
-      "name": "BingeAPI",
-      "sandbox": false,
-      "referrer": "no-referrer",
-      "movie": "https://bingeapi.st/embed/movie/{id}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0",
-      "tv": "https://bingeapi.st/embed/tv/{id}/{season}/{episode}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0"
-    },
-    {
       "name": "VidRift",
       "sandbox": true,
       "referrer": "no-referrer",
       "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}",
       "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}"
+    },
+    {
+      "name": "BingeAPI",
+      "sandbox": false,
+      "referrer": "no-referrer",
+      "movie": "https://bingeapi.st/embed/movie/{id}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0",
+      "tv": "https://bingeapi.st/embed/tv/{id}/{season}/{episode}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0"
     },
     {
       "name": "VidFast",
