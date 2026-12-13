@@ -2,7 +2,7 @@ export type MovieSource = 'archive' | 'apple' | 'imdb' | 'tmdb';
 export type MediaType = 'movie' | 'tv';
 export type PlaybackType = 'full_movie' | 'embed' | 'trailer' | 'external';
 export type CatalogSource = 'tmdb' | 'archive';
-export type CatalogTab = 'catalog' | 'imdb' | 'watchlist';
+export type CatalogTab = 'home' | 'tv' | 'movies' | 'new' | 'mylist';
 export type WatchSort = 'popular' | 'rating' | 'newest' | 'title';
 
 export interface MovieSummary {

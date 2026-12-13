@@ -2,213 +2,328 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
-  Clapperboard,
-  Film,
+  Check,
   Info,
   KeyRound,
-  Link2,
-  Moon,
   Play,
+  Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Star,
-  Sun,
-  Trash2,
-  Tv,
   X
 } from 'lucide-react';
 import {
-  fetchGenres,
   fetchProviderStatus,
   fetchTmdbDiscover,
   fetchTmdbTrending,
-  fetchWatchMovies,
-  hasSavedStaticTmdbKey,
-  isStaticMode,
-  searchTmdbCatalog,
-  searchWatchMovies
+  searchTmdbCatalog
 } from './api';
-import { ImdbPlayerTab } from './components/ImdbPlayerTab';
+import { CatalogRow } from './components/CatalogRow';
 import { MovieCard } from './components/MovieCard';
-import { PosterImage } from './components/PosterImage';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { TheaterModal } from './components/TheaterModal';
 import {
   loadProgressMap,
-  loadTheme,
   loadWatchlist,
   movieKey,
-  removeProgressEntry,
   saveProgressEntry,
-  saveTheme,
   saveWatchlist
 } from './storage';
 import type {
-  CatalogSource,
   CatalogTab,
-  GenreItem,
+  MovieListResponse,
   MovieSummary,
   ProviderStatus,
-  TmdbFilterItem,
-  WatchProgress,
-  WatchSort
+  WatchProgress
 } from './types';
 
-function formatClock(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const hrs = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+interface RowDefinition {
+  id: string;
+  title: string;
+  variant?: 'landscape' | 'top10';
+  load: (signal?: AbortSignal) => Promise<MovieListResponse>;
 }
 
-const DEFAULT_TMDB_FILTERS: TmdbFilterItem[] = [
-  { id: 'trending', label: 'Trending Today', mediaType: 'all', genreId: null },
-  { id: 'movies', label: 'Popular Movies', mediaType: 'movie', genreId: null },
-  { id: 'tv', label: 'Popular TV', mediaType: 'tv', genreId: null }
+interface LoadedRow {
+  id: string;
+  title: string;
+  variant: 'landscape' | 'top10';
+  movies: MovieSummary[];
+}
+
+interface GenreOption {
+  id: string;
+  label: string;
+}
+
+const MOVIE_GENRE_OPTIONS: GenreOption[] = [
+  { id: '', label: 'All Genres' },
+  { id: '28', label: 'Action' },
+  { id: '12', label: 'Adventure' },
+  { id: '16', label: 'Animation' },
+  { id: '35', label: 'Comedy' },
+  { id: '80', label: 'Crime' },
+  { id: '99', label: 'Documentary' },
+  { id: '18', label: 'Drama' },
+  { id: '14', label: 'Fantasy' },
+  { id: '27', label: 'Horror' },
+  { id: '9648', label: 'Mystery' },
+  { id: '10749', label: 'Romance' },
+  { id: '878', label: 'Sci-Fi' },
+  { id: '53', label: 'Thriller' }
 ];
 
+const TV_GENRE_OPTIONS: GenreOption[] = [
+  { id: '', label: 'All Genres' },
+  { id: '10759', label: 'Action & Adventure' },
+  { id: '16', label: 'Animation' },
+  { id: '35', label: 'Comedy' },
+  { id: '80', label: 'Crime' },
+  { id: '99', label: 'Documentary' },
+  { id: '18', label: 'Drama' },
+  { id: '9648', label: 'Mystery' },
+  { id: '10765', label: 'Sci-Fi & Fantasy' }
+];
+
+const NAV_ITEMS: { id: CatalogTab; label: string }[] = [
+  { id: 'home', label: 'Home' },
+  { id: 'tv', label: 'TV Shows' },
+  { id: 'movies', label: 'Movies' },
+  { id: 'new', label: 'New & Popular' },
+  { id: 'mylist', label: 'My List' }
+];
+
+function getRowsForTab(tab: CatalogTab): RowDefinition[] {
+  if (tab === 'tv') {
+    return [
+      { id: 'tv-popular', title: 'Popular TV Shows', load: (s) => fetchTmdbDiscover({ type: 'tv', page: 1 }, s) },
+      { id: 'tv-top10', title: 'Top 10 TV Shows Today', variant: 'top10', load: (s) => fetchTmdbDiscover({ type: 'tv', sort: 'vote_average.desc', page: 1 }, s) },
+      { id: 'tv-scifi', title: 'Sci-Fi & Fantasy TV', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 10765, page: 1 }, s) },
+      { id: 'tv-crime', title: 'Crime & Mystery TV', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 80, page: 1 }, s) },
+      { id: 'tv-drama', title: 'Acclaimed Dramas', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 18, page: 1 }, s) },
+      { id: 'tv-comedy', title: 'Comedy Series', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 35, page: 1 }, s) },
+      { id: 'tv-anim', title: 'Animated Series', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 16, page: 1 }, s) }
+    ];
+  }
+
+  if (tab === 'movies') {
+    return [
+      { id: 'mov-popular', title: 'Popular Movies', load: (s) => fetchTmdbDiscover({ type: 'movie', page: 1 }, s) },
+      { id: 'mov-top10', title: 'Top 10 Movies Today', variant: 'top10', load: (s) => fetchTmdbDiscover({ type: 'movie', sort: 'popularity.desc', page: 2 }, s) },
+      { id: 'mov-action', title: 'Action & Adventure', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 28, page: 1 }, s) },
+      { id: 'mov-scifi', title: 'Sci-Fi & Fantasy', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 878, page: 1 }, s) },
+      { id: 'mov-thriller', title: 'Thrillers', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 53, page: 1 }, s) },
+      { id: 'mov-drama', title: 'Drama', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 18, page: 1 }, s) },
+      { id: 'mov-comedy', title: 'Comedy', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 35, page: 1 }, s) },
+      { id: 'mov-horror', title: 'Horror', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 27, page: 1 }, s) }
+    ];
+  }
+
+  if (tab === 'new') {
+    return [
+      { id: 'new-trending', title: 'Trending Today', load: (s) => fetchTmdbTrending(1, s) },
+      { id: 'new-top10', title: 'Top 10 Worldwide', variant: 'top10', load: (s) => fetchTmdbTrending(2, s) },
+      { id: 'new-movies', title: 'New & Trending Movies', load: (s) => fetchTmdbDiscover({ type: 'movie', sort: 'popularity.desc', page: 1 }, s) },
+      { id: 'new-tv', title: 'Binge-Worthy TV Shows', load: (s) => fetchTmdbDiscover({ type: 'tv', sort: 'popularity.desc', page: 1 }, s) },
+      { id: 'new-top-rated', title: 'Critically Acclaimed', load: (s) => fetchTmdbDiscover({ type: 'movie', sort: 'vote_average.desc', page: 1 }, s) }
+    ];
+  }
+
+  return [
+    { id: 'home-trending', title: 'Trending Now', load: (s) => fetchTmdbTrending(1, s) },
+    { id: 'home-top10', title: 'Top 10 Movies Today', variant: 'top10', load: (s) => fetchTmdbDiscover({ type: 'movie', page: 1 }, s) },
+    { id: 'home-tv', title: 'Popular TV Shows', load: (s) => fetchTmdbDiscover({ type: 'tv', page: 1 }, s) },
+    { id: 'home-action', title: 'Action & Adventure', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 28, page: 1 }, s) },
+    { id: 'home-scifi', title: 'Sci-Fi & Fantasy', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 878, page: 1 }, s) },
+    { id: 'home-thriller', title: 'Thrillers & Crime', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 53, page: 1 }, s) },
+    { id: 'home-comedy', title: 'Comedy', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 35, page: 1 }, s) },
+    { id: 'home-anim', title: 'Animation', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 16, page: 1 }, s) },
+    { id: 'home-horror', title: 'Horror', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 27, page: 1 }, s) }
+  ];
+}
+
 export function App() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
-  const [catalogSource, setCatalogSource] = useState<CatalogSource>(() =>
-    isStaticMode && !hasSavedStaticTmdbKey() ? 'archive' : 'tmdb'
-  );
-  const [tab, setTab] = useState<CatalogTab>('catalog');
-  const [tmdbFilterId, setTmdbFilterId] = useState('trending');
-  const [watchGenre, setWatchGenre] = useState('featured');
-  const [watchSort, setWatchSort] = useState<WatchSort>('popular');
+  const [tab, setTab] = useState<CatalogTab>('home');
+  const [selectedGenre, setSelectedGenre] = useState('');
+  const [scrolled, setScrolled] = useState(false);
+
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
-  const [tmdbFilters, setTmdbFilters] = useState<TmdbFilterItem[]>(DEFAULT_TMDB_FILTERS);
-  const [watchGenres, setWatchGenres] = useState<GenreItem[]>([
-    { id: 'featured', label: 'Featured Classics' }
-  ]);
-  const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
-
-  const [movies, setMovies] = useState<MovieSummary[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [rows, setRows] = useState<LoadedRow[]>([]);
+  const [rowsLoading, setRowsLoading] = useState(true);
+  const [rowsError, setRowsError] = useState<string | null>(null);
   const [heroIndex, setHeroIndex] = useState(0);
+
+  const [gridMovies, setGridMovies] = useState<MovieSummary[]>([]);
+  const [gridPage, setGridPage] = useState(1);
+  const [gridTotalPages, setGridTotalPages] = useState(1);
+  const [gridLoading, setGridLoading] = useState(false);
+  const [gridLoadingMore, setGridLoadingMore] = useState(false);
+  const [gridError, setGridError] = useState<string | null>(null);
 
   const [watchlist, setWatchlist] = useState<MovieSummary[]>(() => loadWatchlist());
   const [progressMap, setProgressMap] = useState<Record<string, WatchProgress>>(() => loadProgressMap());
   const [selectedMovie, setSelectedMovie] = useState<MovieSummary | null>(null);
+  const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
 
-  const searchRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const rowsCacheRef = useRef<Map<CatalogTab, LoadedRow[]>>(new Map());
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    saveTheme(theme);
-  }, [theme]);
+    document.documentElement.setAttribute('data-theme', 'dark');
+  }, []);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchProviderStatus(controller.signal)
+      .then((status) => setProviderStatus(status))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
-    }, 300);
+    }, 280);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '/' && !selectedMovie && !settingsOpen) {
-        const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
-        if (activeTag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
+      if (selectedMovie || settingsOpen) return;
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      if (e.key === '/' && (!activeTag || !['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag))) {
         e.preventDefault();
-        searchRef.current?.focus();
+        setSearchOpen(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else if (e.key === 'Escape' && searchOpen && !searchInput) {
+        setSearchOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedMovie, settingsOpen]);
+  }, [selectedMovie, settingsOpen, searchOpen, searchInput]);
+
+  const isSearching = Boolean(debouncedQuery);
+  const isGenreFiltered = !isSearching && (tab === 'movies' || tab === 'tv') && Boolean(selectedGenre);
 
   useEffect(() => {
+    if (isSearching || isGenreFiltered || tab === 'mylist') return;
+
+    const cached = rowsCacheRef.current.get(tab);
+    if (cached && cached.length > 0 && reloadTick === 0) {
+      setRows(cached);
+      setRowsLoading(false);
+      setRowsError(null);
+      setHeroIndex(0);
+      return;
+    }
+
     const controller = new AbortController();
-    Promise.all([fetchGenres(controller.signal), fetchProviderStatus(controller.signal)])
-      .then(([g, p]) => {
-        if (g.watch?.length) setWatchGenres(g.watch);
-        if (g.tmdb?.length) setTmdbFilters(g.tmdb);
-        setProviderStatus(p);
+    setRowsLoading(true);
+    setRowsError(null);
+
+    const defs = getRowsForTab(tab);
+    Promise.allSettled(defs.map((def) => def.load(controller.signal)))
+      .then((results) => {
+        if (controller.signal.aborted) return;
+
+        const loaded: LoadedRow[] = [];
+        let firstError: string | null = null;
+
+        results.forEach((res, idx) => {
+          if (res.status === 'fulfilled' && res.value.movies.length > 0) {
+            loaded.push({
+              id: defs[idx].id,
+              title: defs[idx].title,
+              variant: defs[idx].variant || 'landscape',
+              movies: res.value.movies
+            });
+          } else if (res.status === 'rejected' && !firstError) {
+            firstError = res.reason instanceof Error ? res.reason.message : 'Unable to load catalog.';
+          }
+        });
+
+        if (loaded.length === 0) {
+          setRows([]);
+          setRowsError(firstError || 'Unable to load catalog.');
+        } else {
+          rowsCacheRef.current.set(tab, loaded);
+          setRows(loaded);
+          setRowsError(null);
+          setHeroIndex(0);
+        }
+        setRowsLoading(false);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setRowsError(err instanceof Error ? err.message : 'Unable to load catalog.');
+        setRowsLoading(false);
+      });
+
     return () => controller.abort();
-  }, []);
+  }, [tab, isSearching, isGenreFiltered, reloadTick]);
 
-  const activeTmdbFilter = useMemo(
-    () => tmdbFilters.find((f) => f.id === tmdbFilterId) || tmdbFilters[0] || DEFAULT_TMDB_FILTERS[0],
-    [tmdbFilters, tmdbFilterId]
-  );
-
-  const loadCatalog = useCallback(
+  const loadGrid = useCallback(
     async (targetPage: number, append: boolean, signal?: AbortSignal) => {
-      if (tab === 'watchlist' || tab === 'imdb') {
-        setLoading(false);
-        setError(null);
-        return;
-      }
+      if (!isSearching && !isGenreFiltered) return;
 
-      if (append) setLoadingMore(true);
-      else setLoading(true);
-      setError(null);
+      if (append) setGridLoadingMore(true);
+      else setGridLoading(true);
+      setGridError(null);
 
       try {
-        let data;
-        if (catalogSource === 'tmdb') {
-          if (debouncedQuery) {
-            data = await searchTmdbCatalog(debouncedQuery, targetPage, signal);
-          } else if (activeTmdbFilter.mediaType === 'all') {
-            data = await fetchTmdbTrending(targetPage, signal);
-          } else {
-            data = await fetchTmdbDiscover(
+        const data = isSearching
+          ? await searchTmdbCatalog(debouncedQuery, targetPage, signal)
+          : await fetchTmdbDiscover(
               {
-                type: activeTmdbFilter.mediaType,
-                genre: activeTmdbFilter.genreId,
+                type: tab === 'tv' ? 'tv' : 'movie',
+                genre: selectedGenre,
                 page: targetPage
               },
               signal
             );
-          }
-        } else {
-          data = debouncedQuery
-            ? await searchWatchMovies(debouncedQuery, targetPage, signal)
-            : await fetchWatchMovies({ genre: watchGenre, sort: watchSort, page: targetPage }, signal);
-        }
 
         if (signal?.aborted) return;
 
-        setMovies((prev) => {
+        setGridMovies((prev) => {
           if (!append) return data.movies;
           const existing = new Set(prev.map(movieKey));
           const fresh = data.movies.filter((m) => !existing.has(movieKey(m)));
           return [...prev, ...fresh];
         });
-        setTotalCount(data.total);
-        setPage(targetPage);
-        setTotalPages(data.totalPages || 1);
-        if (!append) setHeroIndex(0);
+        setGridPage(targetPage);
+        setGridTotalPages(data.totalPages || 1);
       } catch (err) {
         if (signal?.aborted) return;
-        setError(err instanceof Error ? err.message : 'Unable to load catalog.');
+        setGridError(err instanceof Error ? err.message : 'Unable to load results.');
       } finally {
         if (!signal?.aborted) {
-          setLoading(false);
-          setLoadingMore(false);
+          setGridLoading(false);
+          setGridLoadingMore(false);
         }
       }
     },
-    [tab, catalogSource, debouncedQuery, activeTmdbFilter, watchGenre, watchSort]
+    [isSearching, isGenreFiltered, debouncedQuery, tab, selectedGenre]
   );
 
   useEffect(() => {
+    if (!isSearching && !isGenreFiltered) return;
     const controller = new AbortController();
-    loadCatalog(1, false, controller.signal);
+    loadGrid(1, false, controller.signal);
     return () => controller.abort();
-  }, [loadCatalog]);
+  }, [isSearching, isGenreFiltered, loadGrid, reloadTick]);
 
   const savedKeys = useMemo(() => new Set(watchlist.map(movieKey)), [watchlist]);
 
@@ -226,489 +341,166 @@ export function App() {
     setProgressMap(saveProgressEntry(movie, currentTime, duration));
   }, []);
 
-  const handleRemoveProgress = useCallback((key: string) => {
-    setProgressMap(removeProgressEntry(key));
-  }, []);
+  const heroCandidates = useMemo(() => {
+    const primary = rows[0]?.movies || [];
+    const withBackdrop = primary.filter((m) => Boolean(m.backdropUrl));
+    return (withBackdrop.length > 0 ? withBackdrop : primary).slice(0, 5);
+  }, [rows]);
 
-  const continueWatchingList = useMemo(
-    () =>
-      Object.entries(progressMap)
-        .map(([key, item]) => ({ key, ...item }))
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, 4),
-    [progressMap]
-  );
-
-  const visibleMovies = useMemo(() => {
-    if (tab !== 'watchlist') return movies;
-    if (!debouncedQuery) return watchlist;
-    const q = debouncedQuery.toLowerCase();
-    return watchlist.filter(
-      (m) =>
-        m.title.toLowerCase().includes(q) ||
-        m.director.toLowerCase().includes(q) ||
-        m.genres.some((g) => g.toLowerCase().includes(q))
-    );
-  }, [tab, movies, watchlist, debouncedQuery]);
-
-  const showHero = tab === 'catalog' && !debouncedQuery && !loading && !error && movies.length > 0;
-  const heroCandidates = showHero ? movies.slice(0, 4) : [];
   const heroMovie = heroCandidates[heroIndex] || heroCandidates[0] || null;
 
-  const activeProviderLabel =
-    tab === 'imdb'
-      ? providerStatus?.tmdbConfigured
-        ? 'TMDB /3/find'
-        : 'TMDB Key Needed'
-      : catalogSource === 'tmdb'
-        ? providerStatus?.tmdbConfigured
-          ? 'TMDB Live'
-          : 'TMDB Key Needed'
-        : 'Internet Archive';
+  const showHero = !isSearching && !isGenreFiltered && tab !== 'mylist' && !rowsLoading && !rowsError && Boolean(heroMovie);
+  const solidHeader = scrolled || isSearching || isGenreFiltered || tab === 'mylist' || !showHero;
 
-  const switchCatalogSource = (nextSource: CatalogSource) => {
-    setCatalogSource(nextSource);
-    setTab('catalog');
+  const genreOptions = tab === 'tv' ? TV_GENRE_OPTIONS : MOVIE_GENRE_OPTIONS;
+  const activeGenreLabel = genreOptions.find((g) => g.id === selectedGenre)?.label || '';
+
+  const handleTabChange = (nextTab: CatalogTab) => {
+    setTab(nextTab);
+    setSelectedGenre('');
+    setSearchInput('');
+    setDebouncedQuery('');
+    setSearchOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openSearch = () => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  };
+
+  const clearSearch = () => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    searchInputRef.current?.focus();
+  };
+
+  const handleRetry = () => {
+    rowsCacheRef.current.clear();
+    setReloadTick((v) => v + 1);
   };
 
   return (
-    <>
-      <header className="topbar">
-        <div className="container topbar-inner">
-          <div className="topbar-left">
+    <div className="nf-app">
+      <header className={`nf-header${solidHeader ? ' solid' : ''}`}>
+        <div className="nf-header-left">
+          <button
+            type="button"
+            className="nf-logo"
+            onClick={() => handleTabChange('home')}
+            aria-label="KinoVault Home"
+          >
+            KINOVAULT
+          </button>
+
+          <nav className="nf-nav" aria-label="Main navigation">
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="nf-nav-link"
+                aria-current={!isSearching && tab === item.id ? 'page' : undefined}
+                onClick={() => handleTabChange(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="nf-header-right">
+          <div className={`nf-search${searchOpen || searchInput ? ' open' : ''}`}>
             <button
               type="button"
-              className="brand"
+              className="nf-search-trigger"
+              aria-label="Search titles"
+              title="Search (/)"
               onClick={() => {
-                setTab('catalog');
-                setTmdbFilterId('trending');
-                setWatchGenre('featured');
-                setSearchInput('');
-                setDebouncedQuery('');
+                if (searchOpen && !searchInput) setSearchOpen(false);
+                else openSearch();
               }}
             >
-              <span className="brand-mark">
-                <Play size={14} fill="currentColor" />
-              </span>
-              <span className="brand-name">KinoVault</span>
+              <Search size={19} />
             </button>
-
-            <div className="catalog-toggle" role="group" aria-label="Catalog source">
+            <input
+              ref={searchInputRef}
+              type="text"
+              className="nf-search-input"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              onFocus={() => setSearchOpen(true)}
+              onBlur={() => {
+                if (!searchInput.trim()) setSearchOpen(false);
+              }}
+              placeholder="Titles, genres..."
+              aria-label="Search movies and TV shows"
+            />
+            {searchInput ? (
               <button
                 type="button"
-                className="catalog-toggle-btn"
-                aria-pressed={tab === 'catalog' && catalogSource === 'tmdb'}
-                onClick={() => switchCatalogSource('tmdb')}
+                className="nf-search-clear"
+                aria-label="Clear search"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={clearSearch}
               >
-                <Clapperboard size={14} />
-                TMDB
+                <X size={16} />
               </button>
-              <button
-                type="button"
-                className="catalog-toggle-btn"
-                aria-pressed={tab === 'catalog' && catalogSource === 'archive'}
-                onClick={() => switchCatalogSource('archive')}
-              >
-                <Film size={14} />
-                Internet Archive
-              </button>
-            </div>
-
-            <nav className="nav-tabs" aria-label="Utility sections">
-              <button
-                type="button"
-                className="nav-tab"
-                aria-current={tab === 'imdb' ? 'page' : undefined}
-                onClick={() => setTab('imdb')}
-              >
-                <Link2 size={15} />
-                IMDb Player
-              </button>
-              <button
-                type="button"
-                className="nav-tab"
-                aria-current={tab === 'watchlist' ? 'page' : undefined}
-                onClick={() => setTab('watchlist')}
-              >
-                <Bookmark size={15} />
-                Watchlist
-                {watchlist.length > 0 ? (
-                  <span className="tab-count tabular">{watchlist.length}</span>
-                ) : null}
-              </button>
-            </nav>
-          </div>
-
-          <div className="topbar-right">
-            {tab !== 'imdb' ? (
-              <div className="search-shell">
-                <span className="search-icon">
-                  <Search size={15} />
-                </span>
-                <input
-                  ref={searchRef}
-                  type="search"
-                  className="search-input"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder={
-                    tab === 'watchlist'
-                      ? 'Filter your watchlist...'
-                      : catalogSource === 'tmdb'
-                        ? 'Search TMDB movies & TV...'
-                        : 'Search 22,000+ playable films...'
-                  }
-                  aria-label="Search movies and TV shows"
-                />
-                {searchInput ? (
-                  <button
-                    type="button"
-                    className="search-clear"
-                    onClick={() => {
-                      setSearchInput('');
-                      setDebouncedQuery('');
-                      searchRef.current?.focus();
-                    }}
-                    aria-label="Clear search"
-                    title="Clear search"
-                  >
-                    <X size={14} />
-                  </button>
-                ) : (
-                  <span className="search-kbd" aria-hidden="true">
-                    /
-                  </span>
-                )}
-              </div>
             ) : null}
-
-            <button
-              type="button"
-              className="provider-pill"
-              onClick={() => setSettingsOpen(true)}
-              title="Configure TMDB API key and live providers"
-            >
-              <span className="live-dot" />
-              <span>{activeProviderLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-            >
-              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
           </div>
         </div>
       </header>
 
-      <main className="container main-content">
-        {tab === 'imdb' ? (
-          <ImdbPlayerTab providerStatus={providerStatus} />
-        ) : (
-          <>
-            {loading && !debouncedQuery && tab !== 'watchlist' ? (
-              <div className="skeleton" style={{ height: 410, marginBottom: 32, borderRadius: 16 }} />
-            ) : null}
-
-            {showHero && heroMovie ? (
-              <section className="hero-section" aria-label="Featured spotlight">
-                {heroMovie.backdropUrl || heroMovie.posterUrl ? (
-                  <img
-                    src={heroMovie.backdropUrl || heroMovie.posterUrl || ''}
-                    alt=""
-                    aria-hidden="true"
-                    className="hero-backdrop"
-                  />
-                ) : null}
-                <div className="hero-scrim-h" />
-                <div className="hero-scrim-v" />
-
-                <div className="hero-copy">
-                  <div className="hero-eyebrow">
-                    <span
-                      className={`hero-badge${
-                        heroMovie.source === 'tmdb'
-                          ? heroMovie.mediaType === 'tv'
-                            ? ' tv'
-                            : ''
-                          : heroMovie.playbackType === 'full_movie'
-                            ? ''
-                            : ' trailer'
-                      }`}
-                    >
-                      {heroMovie.source === 'tmdb' ? (
-                        <>
-                          {heroMovie.mediaType === 'tv' ? <Tv size={11} /> : <Film size={11} />}
-                          {heroMovie.mediaType === 'tv' ? 'TMDB · TV Series' : 'TMDB · Movie'}
-                        </>
-                      ) : (
-                        'Free Full Movie · Internet Archive'
-                      )}
-                    </span>
-                    <span className="tabular">Spotlight #{heroIndex + 1}</span>
-                  </div>
-
-                  <h1 className="hero-title">{heroMovie.title}</h1>
-
-                  <div className="hero-meta">
-                    {heroMovie.year ? <span className="tabular">{heroMovie.year}</span> : null}
-                    {heroMovie.genres[0] ? (
-                      <>
-                        <span className="meta-sep">•</span>
-                        <span>{heroMovie.genres[0]}</span>
-                      </>
-                    ) : null}
-                    {heroMovie.rating ? (
-                      <>
-                        <span className="meta-sep">•</span>
-                        <span className="rating-inline tabular">
-                          <Star size={14} fill="currentColor" />
-                          {heroMovie.rating.toFixed(1)}
-                        </span>
-                      </>
-                    ) : null}
-                  </div>
-
-                  <p className="hero-summary">{heroMovie.summary}</p>
-
-                  <div className="hero-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => setSelectedMovie(heroMovie)}
-                    >
-                      <Play size={16} fill="currentColor" />
-                      {heroMovie.source === 'tmdb'
-                        ? heroMovie.mediaType === 'tv'
-                          ? 'Watch Series'
-                          : 'Watch Movie'
-                        : 'Watch Full Movie'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost-hero"
-                      onClick={() => toggleWatchlist(heroMovie)}
-                    >
-                      <Bookmark size={16} fill={savedKeys.has(movieKey(heroMovie)) ? 'currentColor' : 'none'} />
-                      {savedKeys.has(movieKey(heroMovie)) ? 'In Watchlist' : 'Watchlist'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost-hero"
-                      onClick={() => setSelectedMovie(heroMovie)}
-                    >
-                      <Info size={16} />
-                      Details
-                    </button>
-                  </div>
-                </div>
-
-                <aside className="hero-rail" aria-label="Up next in spotlight">
-                  <div className="hero-rail-label">Up Next</div>
-                  {heroCandidates.map((item, idx) => (
-                    <button
-                      key={movieKey(item)}
-                      type="button"
-                      className="hero-rail-item"
-                      aria-selected={idx === heroIndex}
-                      onClick={() => setHeroIndex(idx)}
-                    >
-                      <div className="hero-rail-thumb">
-                        <PosterImage src={item.posterUrl} title={item.title} year={item.year} />
-                      </div>
-                      <div style={{ minWidth: 0 }}>
-                        <div className="hero-rail-title">{item.title}</div>
-                        <div className="hero-rail-sub tabular">
-                          {item.mediaType === 'tv' ? 'TV' : item.year || 'Film'} · {item.genres[0] || 'Catalog'}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </aside>
-              </section>
-            ) : null}
-
-            {tab === 'catalog' && catalogSource === 'archive' && !debouncedQuery && continueWatchingList.length > 0 ? (
-              <section className="continue-section" aria-label="Continue watching">
-                <div className="section-header">
-                  <h2 className="section-title">Continue Watching</h2>
-                  <span className="section-sub">Saved locally in your browser</span>
-                </div>
-                <div className="continue-grid">
-                  {continueWatchingList.map((entry) => {
-                    const pct = Math.min(100, Math.round((entry.currentTime / entry.duration) * 100));
-                    const remaining = Math.max(60, entry.duration - entry.currentTime);
-                    return (
-                      <div key={entry.key} className="continue-card">
-                        <div className="continue-thumb" onClick={() => setSelectedMovie(entry.movie)}>
-                          <PosterImage src={entry.movie.posterUrl} title={entry.movie.title} />
-                        </div>
-                        <div className="continue-info" onClick={() => setSelectedMovie(entry.movie)}>
-                          <div className="continue-title" title={entry.movie.title}>
-                            {entry.movie.title}
-                          </div>
-                          <div className="continue-time tabular">{formatClock(remaining)} left</div>
-                          <div className="progress-track">
-                            <div className="progress-fill" style={{ width: `${pct}%` }} />
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          aria-label={`Remove ${entry.movie.title} from Continue Watching`}
-                          title="Dismiss"
-                          onClick={() => handleRemoveProgress(entry.key)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ) : null}
-
-            {tab !== 'watchlist' ? (
-              <section className="controls-bar" aria-label="Filter and sort catalog">
-                {debouncedQuery ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <h2 className="section-title">Results for &ldquo;{debouncedQuery}&rdquo;</h2>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      onClick={() => {
-                        setSearchInput('');
-                        setDebouncedQuery('');
-                      }}
-                    >
-                      Clear
-                    </button>
-                  </div>
-                ) : catalogSource === 'tmdb' ? (
-                  <div className="genre-strip" role="group" aria-label="Filter TMDB catalog">
-                    {tmdbFilters.map((filter) => (
-                      <button
-                        key={filter.id}
-                        type="button"
-                        className="genre-chip"
-                        aria-pressed={tmdbFilterId === filter.id}
-                        onClick={() => setTmdbFilterId(filter.id)}
-                      >
-                        {filter.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="genre-strip" role="group" aria-label="Filter by genre">
-                    {watchGenres.map((genre) => (
-                      <button
-                        key={genre.id}
-                        type="button"
-                        className="genre-chip"
-                        aria-pressed={watchGenre === genre.id}
-                        onClick={() => setWatchGenre(genre.id)}
-                      >
-                        {genre.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="controls-right">
-                  {!loading && !error ? (
-                    <span className="result-count tabular">
-                      {totalCount.toLocaleString()} {totalCount === 1 ? 'title' : 'titles'}
-                    </span>
-                  ) : null}
-
-                  {catalogSource === 'archive' && !debouncedQuery ? (
-                    <select
-                      aria-label="Sort movies"
-                      className="sort-select"
-                      value={watchSort}
-                      onChange={(e) => setWatchSort(e.target.value as WatchSort)}
-                    >
-                      <option value="popular">Most Watched</option>
-                      <option value="rating">Top Rated</option>
-                      <option value="newest">Newest</option>
-                      <option value="title">Title A–Z</option>
-                    </select>
-                  ) : null}
-                </div>
-              </section>
-            ) : (
-              <div className="section-header">
-                <h2 className="section-title">Your Watchlist</h2>
-                <span className="section-sub tabular">{visibleMovies.length} saved</span>
+      <main className="nf-main">
+        {isSearching ? (
+          <section className="nf-grid-page" aria-label="Search results">
+            <div className="nf-grid-header">
+              <div className="nf-grid-heading">
+                <span className="nf-grid-kicker">Explore titles related to:</span>
+                <h1 className="nf-page-title">{debouncedQuery}</h1>
               </div>
-            )}
+              <button type="button" className="nf-ghost-btn" onClick={() => {
+                setSearchInput('');
+                setDebouncedQuery('');
+                setSearchOpen(false);
+              }}>
+                Clear search
+              </button>
+            </div>
 
-            {error ? (
-              <div className="state-panel" role="alert">
-                <div className="state-icon error">
-                  <AlertCircle size={22} />
-                </div>
-                <h3 className="state-title">Could not load catalog</h3>
-                <p className="state-desc">{error}</p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                  <button type="button" className="btn btn-primary" onClick={() => loadCatalog(1, false)}>
-                    <RefreshCw size={15} />
+            {gridError ? (
+              <div className="nf-state-panel" role="alert">
+                <AlertCircle size={26} />
+                <h3>Could not load search results</h3>
+                <p>{gridError}</p>
+                <div className="nf-state-actions">
+                  <button type="button" className="nf-play-btn" onClick={handleRetry}>
+                    <RefreshCw size={16} />
                     Try again
                   </button>
-                  {catalogSource === 'tmdb' && !providerStatus?.tmdbConfigured ? (
-                    <button type="button" className="btn btn-secondary" onClick={() => setSettingsOpen(true)}>
-                      <KeyRound size={15} />
+                  {!providerStatus?.tmdbConfigured ? (
+                    <button type="button" className="nf-info-btn" onClick={() => setSettingsOpen(true)}>
+                      <KeyRound size={16} />
                       Configure TMDB Key
                     </button>
                   ) : null}
                 </div>
               </div>
-            ) : loading ? (
-              <div className="movie-grid" aria-busy="true" aria-label="Loading titles">
-                {Array.from({ length: 12 }).map((_, idx) => (
-                  <div key={idx} className="movie-card">
-                    <div className="skeleton" style={{ aspectRatio: '2 / 3' }} />
-                    <div className="skeleton" style={{ height: 14, width: '78%' }} />
-                    <div className="skeleton" style={{ height: 12, width: '48%' }} />
-                  </div>
+            ) : gridLoading ? (
+              <div className="nf-card-grid" aria-busy="true">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <div key={i} className="nf-tile-skeleton" />
                 ))}
               </div>
-            ) : visibleMovies.length === 0 ? (
-              <div className="state-panel">
-                <div className="state-icon">
-                  {tab === 'watchlist' ? <Bookmark size={22} /> : <Sparkles size={22} />}
-                </div>
-                <h3 className="state-title">
-                  {tab === 'watchlist' ? 'Your watchlist is empty' : 'No matching titles found'}
-                </h3>
-                <p className="state-desc">
-                  {tab === 'watchlist'
-                    ? 'Bookmark any movie or TV series from TMDB or Internet Archive to keep it ready for later.'
-                    : 'Try another title, switch between TMDB and Internet Archive, or clear your search.'}
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    if (tab === 'watchlist') {
-                      setTab('catalog');
-                    } else {
-                      setSearchInput('');
-                      setDebouncedQuery('');
-                    }
-                  }}
-                >
-                  {tab === 'watchlist' ? 'Browse Catalog' : 'Reset Search'}
-                </button>
+            ) : gridMovies.length === 0 ? (
+              <div className="nf-state-panel">
+                <Search size={26} />
+                <h3>Your search for &ldquo;{debouncedQuery}&rdquo; did not have any matches.</h3>
+                <p>Try different keywords or browse movies and TV shows.</p>
               </div>
             ) : (
               <>
-                <div className="movie-grid">
-                  {visibleMovies.map((movie) => {
+                <div className="nf-card-grid">
+                  {gridMovies.map((movie) => {
                     const key = movieKey(movie);
                     return (
                       <MovieCard
@@ -722,38 +514,311 @@ export function App() {
                     );
                   })}
                 </div>
-
-                {tab !== 'watchlist' && page < totalPages ? (
-                  <div className="load-more-row">
+                {gridPage < gridTotalPages ? (
+                  <div className="nf-load-more">
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      disabled={loadingMore}
-                      onClick={() => loadCatalog(page + 1, true)}
+                      className="nf-ghost-btn"
+                      disabled={gridLoadingMore}
+                      onClick={() => loadGrid(gridPage + 1, true)}
                     >
-                      {loadingMore ? 'Loading more titles...' : 'Load more'}
+                      {gridLoadingMore ? 'Loading more...' : 'Load more'}
                     </button>
                   </div>
                 ) : null}
+              </>
+            )}
+          </section>
+        ) : tab === 'mylist' ? (
+          <section className="nf-grid-page" aria-label="My List">
+            <div className="nf-grid-header">
+              <h1 className="nf-page-title">My List</h1>
+              {watchlist.length > 0 ? (
+                <span className="nf-count-label tabular">{watchlist.length} {watchlist.length === 1 ? 'title' : 'titles'}</span>
+              ) : null}
+            </div>
+
+            {watchlist.length === 0 ? (
+              <div className="nf-state-panel">
+                <Bookmark size={28} />
+                <h3>Your list is empty</h3>
+                <p>Add movies and TV shows you want to watch later by clicking the + button on any title.</p>
+                <button type="button" className="nf-play-btn" onClick={() => handleTabChange('home')}>
+                  Browse Home
+                </button>
+              </div>
+            ) : (
+              <div className="nf-card-grid">
+                {watchlist.map((movie) => {
+                  const key = movieKey(movie);
+                  return (
+                    <MovieCard
+                      key={key}
+                      movie={movie}
+                      saved={savedKeys.has(key)}
+                      progress={progressMap[key]}
+                      onSelect={setSelectedMovie}
+                      onToggleSave={toggleWatchlist}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : isGenreFiltered ? (
+          <section className="nf-grid-page" aria-label={`${tab === 'tv' ? 'TV Shows' : 'Movies'} filtered by ${activeGenreLabel}`}>
+            <div className="nf-subbar inline">
+              <h1 className="nf-page-title">{tab === 'tv' ? 'TV Shows' : 'Movies'}</h1>
+              <select
+                aria-label="Filter by genre"
+                className="nf-genre-select"
+                value={selectedGenre}
+                onChange={(e) => setSelectedGenre(e.target.value)}
+              >
+                {genreOptions.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {gridError ? (
+              <div className="nf-state-panel" role="alert">
+                <AlertCircle size={26} />
+                <h3>Could not load {activeGenreLabel}</h3>
+                <p>{gridError}</p>
+                <button type="button" className="nf-play-btn" onClick={handleRetry}>
+                  <RefreshCw size={16} />
+                  Try again
+                </button>
+              </div>
+            ) : gridLoading ? (
+              <div className="nf-card-grid" aria-busy="true">
+                {Array.from({ length: 12 }).map((_, i) => (
+                  <div key={i} className="nf-tile-skeleton" />
+                ))}
+              </div>
+            ) : (
+              <>
+                <div className="nf-card-grid">
+                  {gridMovies.map((movie) => {
+                    const key = movieKey(movie);
+                    return (
+                      <MovieCard
+                        key={key}
+                        movie={movie}
+                        saved={savedKeys.has(key)}
+                        progress={progressMap[key]}
+                        onSelect={setSelectedMovie}
+                        onToggleSave={toggleWatchlist}
+                      />
+                    );
+                  })}
+                </div>
+                {gridPage < gridTotalPages ? (
+                  <div className="nf-load-more">
+                    <button
+                      type="button"
+                      className="nf-ghost-btn"
+                      disabled={gridLoadingMore}
+                      onClick={() => loadGrid(gridPage + 1, true)}
+                    >
+                      {gridLoadingMore ? 'Loading more...' : 'Load more'}
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </section>
+        ) : (
+          <>
+            {(tab === 'movies' || tab === 'tv') && !rowsLoading && !rowsError ? (
+              <div className="nf-subbar overlay">
+                <h1 className="nf-subbar-title">{tab === 'tv' ? 'TV Shows' : 'Movies'}</h1>
+                <select
+                  aria-label="Filter by genre"
+                  className="nf-genre-select"
+                  value={selectedGenre}
+                  onChange={(e) => setSelectedGenre(e.target.value)}
+                >
+                  {genreOptions.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            {rowsLoading ? (
+              <div className="nf-loading-shell" aria-busy="true" aria-label="Loading catalog">
+                <div className="nf-hero-skeleton" />
+                <div className="nf-rows-stack">
+                  {Array.from({ length: 3 }).map((_, rIdx) => (
+                    <div key={rIdx} className="nf-row">
+                      <div className="nf-row-title-skeleton" />
+                      <div className="nf-row-track">
+                        {Array.from({ length: 6 }).map((__, cIdx) => (
+                          <div key={cIdx} className="nf-tile-skeleton" />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : rowsError ? (
+              <section className="nf-grid-page">
+                <div className="nf-state-panel" role="alert">
+                  <AlertCircle size={28} />
+                  <h3>Unable to load catalog</h3>
+                  <p>{rowsError}</p>
+                  <div className="nf-state-actions">
+                    <button type="button" className="nf-play-btn" onClick={handleRetry}>
+                      <RefreshCw size={16} />
+                      Try again
+                    </button>
+                    {!providerStatus?.tmdbConfigured ? (
+                      <button type="button" className="nf-info-btn" onClick={() => setSettingsOpen(true)}>
+                        <KeyRound size={16} />
+                        Configure TMDB Key
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </section>
+            ) : (
+              <>
+                {showHero && heroMovie ? (
+                  <section className="nf-hero" aria-label="Featured title">
+                    {heroMovie.backdropUrl || heroMovie.posterUrl ? (
+                      <img
+                        src={heroMovie.backdropUrl || heroMovie.posterUrl || ''}
+                        alt=""
+                        aria-hidden="true"
+                        className="nf-hero-img"
+                      />
+                    ) : null}
+                    <div className="nf-hero-scrim-left" />
+                    <div className="nf-hero-scrim-bottom" />
+
+                    <div className="nf-hero-content">
+                      <div className="nf-hero-kicker">
+                        <span className="nf-k-mark">K</span>
+                        <span>{heroMovie.mediaType === 'tv' ? 'SERIES' : 'FILM'}</span>
+                      </div>
+
+                      <h1 className="nf-hero-title">{heroMovie.title}</h1>
+
+                      <div className="nf-hero-meta tabular">
+                        {heroMovie.rating ? (
+                          <span className="nf-match">
+                            <Star size={14} fill="currentColor" />
+                            {heroMovie.rating.toFixed(1)}
+                          </span>
+                        ) : null}
+                        {heroMovie.year ? <span>{heroMovie.year}</span> : null}
+                        {heroMovie.genres.slice(0, 2).map((g) => (
+                          <span key={g} className="nf-hero-genre">
+                            {g}
+                          </span>
+                        ))}
+                      </div>
+
+                      <p className="nf-hero-summary">{heroMovie.summary}</p>
+
+                      <div className="nf-hero-actions">
+                        <button
+                          type="button"
+                          className="nf-play-btn"
+                          onClick={() => setSelectedMovie(heroMovie)}
+                        >
+                          <Play size={20} fill="currentColor" />
+                          Play
+                        </button>
+                        <button
+                          type="button"
+                          className="nf-info-btn"
+                          onClick={() => setSelectedMovie(heroMovie)}
+                        >
+                          <Info size={20} />
+                          More Info
+                        </button>
+                        <button
+                          type="button"
+                          className="nf-hero-circle"
+                          aria-label={
+                            savedKeys.has(movieKey(heroMovie))
+                              ? `Remove ${heroMovie.title} from My List`
+                              : `Add ${heroMovie.title} to My List`
+                          }
+                          aria-pressed={savedKeys.has(movieKey(heroMovie))}
+                          title={savedKeys.has(movieKey(heroMovie)) ? 'In My List' : 'Add to My List'}
+                          onClick={() => toggleWatchlist(heroMovie)}
+                        >
+                          {savedKeys.has(movieKey(heroMovie)) ? <Check size={20} /> : <Plus size={20} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="nf-hero-right">
+                      {heroCandidates.length > 1 ? (
+                        <div className="nf-hero-dots" role="tablist" aria-label="Featured spotlight switcher">
+                          {heroCandidates.map((cand, idx) => (
+                            <button
+                              key={movieKey(cand)}
+                              type="button"
+                              role="tab"
+                              aria-selected={idx === heroIndex}
+                              aria-label={`Spotlight ${idx + 1}: ${cand.title}`}
+                              className="nf-hero-dot"
+                              onClick={() => setHeroIndex(idx)}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                      <div className="nf-maturity-badge tabular">
+                        HD {heroMovie.year ? `· ${heroMovie.year}` : ''}
+                      </div>
+                    </div>
+                  </section>
+                ) : null}
+
+                <div className={`nf-rows-stack${showHero ? ' pulled' : ''}`}>
+                  {tab === 'home' && watchlist.length > 0 ? (
+                    <CatalogRow
+                      title="My List"
+                      movies={watchlist}
+                      savedKeys={savedKeys}
+                      progressMap={progressMap}
+                      onSelect={setSelectedMovie}
+                      onToggleSave={toggleWatchlist}
+                    />
+                  ) : null}
+
+                  {rows.map((row) => (
+                    <CatalogRow
+                      key={row.id}
+                      title={row.title}
+                      movies={row.movies}
+                      savedKeys={savedKeys}
+                      progressMap={progressMap}
+                      variant={row.variant}
+                      onSelect={setSelectedMovie}
+                      onToggleSave={toggleWatchlist}
+                    />
+                  ))}
+                </div>
               </>
             )}
           </>
         )}
       </main>
 
-      <footer className="footer">
-        <div className="container footer-inner">
-          <span>
-            KinoVault · Unified TMDB catalog + configurable multi-server player · Public-domain full films via Internet Archive
-          </span>
-          <button
-            type="button"
-            className="link-inline"
-            style={{ background: 'none', border: 'none', padding: 0 }}
-            onClick={() => setSettingsOpen(true)}
-          >
-            Configure API Sources
-          </button>
+      <footer className="nf-footer">
+        <div className="nf-footer-inner">
+          <span className="nf-footer-brand">KINOVAULT</span>
+          <span className="nf-footer-note">Powered by TMDB metadata</span>
         </div>
       </footer>
 
@@ -775,10 +840,11 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           onUpdated={(next) => {
             setProviderStatus(next);
-            if (tab === 'catalog' && catalogSource === 'tmdb') loadCatalog(1, false);
+            rowsCacheRef.current.clear();
+            setReloadTick((v) => v + 1);
           }}
         />
       ) : null}
-    </>
+    </div>
   );
 }

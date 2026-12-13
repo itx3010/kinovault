@@ -1,4 +1,4 @@
-import { Bookmark, Play, Star } from 'lucide-react';
+import { Check, Play, Plus, Star } from 'lucide-react';
 import type { MovieSummary, WatchProgress } from '../types';
 import { PosterImage } from './PosterImage';
 
@@ -6,53 +6,92 @@ interface MovieCardProps {
   movie: MovieSummary;
   saved: boolean;
   progress?: WatchProgress;
+  rank?: number;
   onSelect: (movie: MovieSummary) => void;
   onToggleSave: (movie: MovieSummary) => void;
 }
 
-export function MovieCard({ movie, saved, progress, onSelect, onToggleSave }: MovieCardProps) {
+export function MovieCard({ movie, saved, progress, rank, onSelect, onToggleSave }: MovieCardProps) {
   const pct =
     progress && progress.duration > 0
       ? Math.min(100, Math.max(4, Math.round((progress.currentTime / progress.duration) * 100)))
       : 0;
 
-  const isTmdb = movie.source === 'tmdb';
   const isTv = movie.mediaType === 'tv';
 
-  const ctaLabel = isTmdb
-    ? isTv
-      ? 'Watch series'
-      : 'Watch movie'
-    : movie.playbackType === 'full_movie'
-      ? pct > 0
-        ? 'Resume film'
-        : 'Watch full film'
-      : movie.playbackType === 'trailer'
-        ? 'Watch trailer'
-        : 'View details';
-
-  const badgeText = isTmdb
-    ? isTv
-      ? 'TV'
-      : 'Movie'
-    : movie.playbackType === 'full_movie'
-      ? 'Full Film'
-      : movie.playbackType === 'trailer'
-        ? 'Trailer'
-        : 'Catalog';
-
-  const badgeClass = isTmdb
-    ? `stream-badge ${isTv ? 'tv' : 'movie'}`
-    : `stream-badge${movie.playbackType === 'full_movie' ? ' full' : ''}`;
+  if (rank !== undefined) {
+    return (
+      <article className="nf-top10-card">
+        <svg className="nf-rank-svg" viewBox="0 0 110 150" aria-hidden="true">
+          <text
+            x={rank >= 10 ? '48' : '60'}
+            y="134"
+            textAnchor="middle"
+            className={`nf-rank-text${rank >= 10 ? ' double' : ''}`}
+          >
+            {rank}
+          </text>
+        </svg>
+        <div
+          className="nf-top10-poster"
+          role="button"
+          tabIndex={0}
+          aria-label={`Play #${rank}: ${movie.title}`}
+          onClick={() => onSelect(movie)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onSelect(movie);
+            }
+          }}
+        >
+          <PosterImage src={movie.posterUrl} title={movie.title} year={movie.year} />
+          <div className="nf-tile-scrim" />
+          <div className="nf-tile-hover">
+            <div className="nf-tile-actions">
+              <button
+                type="button"
+                className="nf-circle-btn play"
+                aria-label={`Play ${movie.title}`}
+                title="Play"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect(movie);
+                }}
+              >
+                <Play size={14} fill="currentColor" />
+              </button>
+              <button
+                type="button"
+                className="nf-circle-btn"
+                aria-label={saved ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
+                aria-pressed={saved}
+                title={saved ? 'Remove from My List' : 'Add to My List'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSave(movie);
+                }}
+              >
+                {saved ? <Check size={14} /> : <Plus size={14} />}
+              </button>
+            </div>
+            <div className="nf-tile-title" title={movie.title}>
+              {movie.title}
+            </div>
+          </div>
+        </div>
+      </article>
+    );
+  }
 
   return (
-    <article className="movie-card">
+    <article className="nf-tile">
       <div
-        className="poster-frame"
-        onClick={() => onSelect(movie)}
+        className="nf-tile-media"
         role="button"
         tabIndex={0}
-        aria-label={`${ctaLabel}: ${movie.title}`}
+        aria-label={`Play ${movie.title}`}
+        onClick={() => onSelect(movie)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -60,66 +99,82 @@ export function MovieCard({ movie, saved, progress, onSelect, onToggleSave }: Mo
           }
         }}
       >
-        <PosterImage src={movie.posterUrl} title={movie.title} year={movie.year} />
+        <PosterImage
+          src={movie.backdropUrl || movie.posterUrl}
+          title={movie.title}
+          year={movie.year}
+          className="nf-tile-img"
+        />
 
-        <div className="poster-top-row">
-          <span className={badgeClass}>{badgeText}</span>
-          <button
-            type="button"
-            className="card-bookmark"
-            aria-label={saved ? `Remove ${movie.title} from watchlist` : `Save ${movie.title} to watchlist`}
-            aria-pressed={saved}
-            title={saved ? 'Remove from watchlist' : 'Save to watchlist'}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSave(movie);
-            }}
-          >
-            <Bookmark size={15} fill={saved ? 'currentColor' : 'none'} />
-          </button>
+        <div className="nf-tile-scrim" />
+
+        <div className="nf-tile-base">
+          <div className="nf-tile-title" title={movie.title}>
+            {movie.title}
+          </div>
+          <div className="nf-tile-meta tabular">
+            {movie.rating ? (
+              <span className="nf-match">
+                <Star size={11} fill="currentColor" />
+                {movie.rating.toFixed(1)}
+              </span>
+            ) : null}
+            {movie.year ? <span>{movie.year}</span> : null}
+            <span className="nf-type-tag">{isTv ? 'TV' : 'HD'}</span>
+          </div>
         </div>
 
-        <div className="poster-overlay">
-          <div />
-          <span className="card-play-cta">
-            <Play size={14} fill="currentColor" />
-            {ctaLabel}
-          </span>
+        <div className="nf-tile-hover">
+          <div className="nf-tile-actions">
+            <button
+              type="button"
+              className="nf-circle-btn play"
+              aria-label={`Play ${movie.title}`}
+              title="Play"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect(movie);
+              }}
+            >
+              <Play size={14} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className="nf-circle-btn"
+              aria-label={saved ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
+              aria-pressed={saved}
+              title={saved ? 'Remove from My List' : 'Add to My List'}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSave(movie);
+              }}
+            >
+              {saved ? <Check size={14} /> : <Plus size={14} />}
+            </button>
+          </div>
+
+          <div className="nf-tile-title" title={movie.title}>
+            {movie.title}
+          </div>
+
+          <div className="nf-tile-meta tabular">
+            {movie.rating ? (
+              <span className="nf-match">
+                <Star size={11} fill="currentColor" />
+                {movie.rating.toFixed(1)}
+              </span>
+            ) : null}
+            {movie.year ? <span>{movie.year}</span> : null}
+            <span className="nf-type-tag">{isTv ? 'Series' : 'Film'}</span>
+            {movie.genres[0] ? <span className="nf-tile-genre">{movie.genres[0]}</span> : null}
+          </div>
         </div>
 
         {pct > 0 ? (
-          <div className="card-progress-bar" aria-label={`${pct}% watched`}>
+          <div className="nf-progress-bar" aria-label={`${pct}% watched`}>
             <span style={{ width: `${pct}%` }} />
           </div>
         ) : null}
-      </div>
-
-      <div className="card-meta">
-        <div className="card-title-row">
-          <button
-            type="button"
-            className="card-title"
-            title={movie.title}
-            onClick={() => onSelect(movie)}
-          >
-            {movie.title}
-          </button>
-          {movie.year ? <span className="card-year tabular">{movie.year}</span> : null}
-        </div>
-
-        <div className="card-sub-row">
-          <span className="card-sub-text" title={movie.genres[0] || movie.director}>
-            {movie.genres[0] || movie.director}
-          </span>
-          {movie.rating ? (
-            <span className="card-rating tabular" title={isTmdb ? 'TMDB rating' : 'Audience rating'}>
-              <Star size={12} fill="currentColor" />
-              {movie.rating.toFixed(1)}
-            </span>
-          ) : movie.runtimeMinutes ? (
-            <span className="tabular">{movie.runtimeMinutes}m</span>
-          ) : null}
-        </div>
       </div>
     </article>
   );

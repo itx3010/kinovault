@@ -1,0 +1,104 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { movieKey } from '../storage';
+import type { MovieSummary, WatchProgress } from '../types';
+import { MovieCard } from './MovieCard';
+
+interface CatalogRowProps {
+  title: string;
+  movies: MovieSummary[];
+  savedKeys: Set<string>;
+  progressMap: Record<string, WatchProgress>;
+  variant?: 'landscape' | 'top10';
+  onSelect: (movie: MovieSummary) => void;
+  onToggleSave: (movie: MovieSummary) => void;
+}
+
+export function CatalogRow({
+  title,
+  movies,
+  savedKeys,
+  progressMap,
+  variant = 'landscape',
+  onSelect,
+  onToggleSave
+}: CatalogRowProps) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(true);
+
+  const updateScrollState = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    setCanPrev(el.scrollLeft > 12);
+    setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 12);
+  }, []);
+
+  useEffect(() => {
+    updateScrollState();
+    window.addEventListener('resize', updateScrollState);
+    return () => window.removeEventListener('resize', updateScrollState);
+  }, [movies.length, updateScrollState]);
+
+  const scrollByPage = (direction: -1 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const distance = Math.max(280, Math.round(el.clientWidth * 0.84));
+    el.scrollBy({ left: direction * distance, behavior: 'smooth' });
+  };
+
+  if (movies.length === 0) return null;
+
+  const displayMovies = variant === 'top10' ? movies.slice(0, 10) : movies;
+
+  return (
+    <section className="nf-row" aria-label={title}>
+      <h2 className="nf-row-title">{title}</h2>
+
+      <div className="nf-row-rail">
+        {canPrev ? (
+          <button
+            type="button"
+            className="nf-paddle prev"
+            aria-label={`Scroll ${title} left`}
+            onClick={() => scrollByPage(-1)}
+          >
+            <ChevronLeft size={28} />
+          </button>
+        ) : null}
+
+        <div
+          ref={scrollerRef}
+          className={`nf-row-track${variant === 'top10' ? ' top10' : ''}`}
+          onScroll={updateScrollState}
+        >
+          {displayMovies.map((movie, idx) => {
+            const key = movieKey(movie);
+            return (
+              <MovieCard
+                key={key}
+                movie={movie}
+                saved={savedKeys.has(key)}
+                progress={progressMap[key]}
+                rank={variant === 'top10' ? idx + 1 : undefined}
+                onSelect={onSelect}
+                onToggleSave={onToggleSave}
+              />
+            );
+          })}
+        </div>
+
+        {canNext ? (
+          <button
+            type="button"
+            className="nf-paddle next"
+            aria-label={`Scroll ${title} right`}
+            onClick={() => scrollByPage(1)}
+          >
+            <ChevronRight size={28} />
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
