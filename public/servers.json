@@ -1,13 +1,6 @@
 {
   "servers": [
     {
-      "name": "VidRift",
-      "sandbox": true,
-      "referrer": "no-referrer",
-      "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}",
-      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}"
-    },
-    {
       "name": "BingeAPI",
       "sandbox": false,
       "referrer": "no-referrer",
@@ -30,6 +23,13 @@
     }
   ],
   "backups": [
+    {
+      "name": "VidRift",
+      "sandbox": false,
+      "referrer": "strict-origin-when-cross-origin",
+      "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}",
+      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}"
+    },
     {
       "name": "VidCore",
       "sandbox": true,
