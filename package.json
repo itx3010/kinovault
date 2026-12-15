@@ -45,6 +45,7 @@
     },
     "files": [
       "dist/**/*",
+      "build/icon.png",
       "server/**/*.mjs",
       "electron/*.cjs",
       "package.json",
@@ -65,7 +66,8 @@
       }
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
     }
   }
 }

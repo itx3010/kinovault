@@ -184,8 +184,9 @@ async function createWindow() {
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#141414',
+    backgroundColor: '#0b0b0f',
     title: 'KinoVault',
+    icon: path.join(APP_ROOT, 'build', 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
