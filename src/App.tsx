@@ -32,6 +32,7 @@ import {
   saveProgressEntry,
   saveWatchlist
 } from './storage';
+import { filterTop10Movies } from './top10Filter';
 import type {
   CatalogTab,
   MovieListResponse,
@@ -247,11 +248,14 @@ export function App() {
 
         results.forEach((res, idx) => {
           if (res.status === 'fulfilled' && res.value.movies.length > 0) {
+            const variant = defs[idx].variant || 'landscape';
+            const rowMovies = variant === 'top10' ? filterTop10Movies(res.value.movies, 10) : res.value.movies;
+            if (rowMovies.length === 0) return;
             loaded.push({
               id: defs[idx].id,
               title: defs[idx].title,
-              variant: defs[idx].variant || 'landscape',
-              movies: res.value.movies
+              variant,
+              movies: rowMovies
             });
           } else if (res.status === 'rejected' && !firstError) {
             firstError = res.reason instanceof Error ? res.reason.message : 'Unable to load catalog.';

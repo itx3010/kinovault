@@ -13,6 +13,7 @@ import {
   APPLE_GENRES,
   TMDB_CATALOG_FILTERS,
   discoverTmdbCatalog,
+  filterTop10Movies,
   findByImdbId,
   getProviderStatus,
   getReleaseMovieDetail,
@@ -158,7 +159,8 @@ export function createAppServer() {
         const result = await listTmdbTrending({
           page: searchParams.get('page') || 1
         });
-        return sendJson(res, 200, result);
+        const movies = searchParams.get('top10') === '1' ? filterTop10Movies(result.movies, 10) : result.movies;
+        return sendJson(res, 200, { ...result, movies });
       }
 
       if (pathname === '/api/tmdb/discover' && req.method === 'GET') {
@@ -168,7 +170,8 @@ export function createAppServer() {
           sort: searchParams.get('sort') || 'popularity.desc',
           page: searchParams.get('page') || 1
         });
-        return sendJson(res, 200, result);
+        const movies = searchParams.get('top10') === '1' ? filterTop10Movies(result.movies, 10) : result.movies;
+        return sendJson(res, 200, { ...result, movies });
       }
 
       if (pathname === '/api/tmdb/search' && req.method === 'GET') {

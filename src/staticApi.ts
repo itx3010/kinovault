@@ -11,6 +11,7 @@ import type {
   TmdbFilterItem,
   WatchSort
 } from './types';
+import { isExcludedFromTop10 } from './top10Filter';
 
 export const isStaticMode = import.meta.env.VITE_STATIC_MODE === 'true';
 
@@ -725,7 +726,8 @@ export async function staticFetchTmdbTrending(page = 1, signal?: AbortSignal): P
 
   const movies = (data.results || [])
     .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
-    .map((item) => normalizeTmdbItem(item, item.media_type as MediaType, genreMaps));
+    .map((item) => normalizeTmdbItem(item, item.media_type as MediaType, genreMaps))
+    .filter((movie) => !isExcludedFromTop10(movie));
 
   return {
     provider: 'TMDB API',
@@ -763,7 +765,9 @@ export async function staticFetchTmdbDiscover(
     )
   ]);
 
-  const movies = (data.results || []).map((item) => normalizeTmdbItem(item, cleanType, genreMaps));
+  const movies = (data.results || [])
+    .map((item) => normalizeTmdbItem(item, cleanType, genreMaps))
+    .filter((movie) => !isExcludedFromTop10(movie));
   return {
     provider: 'TMDB API',
     genre: cleanGenre || cleanType,
@@ -801,7 +805,8 @@ export async function staticSearchTmdbCatalog(
 
   const movies = (data.results || [])
     .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
-    .map((item) => normalizeTmdbItem(item, item.media_type as MediaType, genreMaps));
+    .map((item) => normalizeTmdbItem(item, item.media_type as MediaType, genreMaps))
+    .filter((movie) => !isExcludedFromTop10(movie));
 
   return {
     provider: 'TMDB API',

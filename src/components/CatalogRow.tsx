@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { movieKey } from '../storage';
+import { filterTop10Movies } from '../top10Filter';
 import type { MovieSummary, WatchProgress } from '../types';
 import { MovieCard } from './MovieCard';
 
@@ -47,9 +48,9 @@ export function CatalogRow({
     el.scrollBy({ left: direction * distance, behavior: 'smooth' });
   };
 
-  if (movies.length === 0) return null;
+  const displayMovies = variant === 'top10' ? filterTop10Movies(movies, 10) : movies;
 
-  const displayMovies = variant === 'top10' ? movies.slice(0, 10) : movies;
+  if (displayMovies.length === 0) return null;
 
   return (
     <section className="nf-row" aria-label={title}>

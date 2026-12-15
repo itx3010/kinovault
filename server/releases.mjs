@@ -320,6 +320,44 @@ function normalizeTmdbItem(item, explicitType, genreMaps) {
   };
 }
 
+const EXCLUDED_TOP10_PATTERN =
+  /internet\s*archive|archive\.org|free[-_\s]*movies?|public[-_\s]*domain/i;
+
+export function isExcludedFromTop10(movie) {
+  if (!movie || movie.source !== 'tmdb') return true;
+  if (movie.playbackType === 'full_movie') return true;
+  if (!/^\d+$/.test(String(movie.id || '').trim())) return true;
+
+  const fields = [
+    movie.id,
+    movie.source,
+    movie.director,
+    movie.externalUrl || '',
+    movie.posterUrl || '',
+    movie.backdropUrl || '',
+    ...(Array.isArray(movie.genres) ? movie.genres : [])
+  ];
+
+  return fields.some((value) => EXCLUDED_TOP10_PATTERN.test(String(value)));
+}
+
+export function filterTop10Movies(movies, limit = 10) {
+  if (!Array.isArray(movies)) return [];
+  const filtered = [];
+  const seen = new Set();
+
+  for (const movie of movies) {
+    if (isExcludedFromTop10(movie)) continue;
+    const key = `${movie.mediaType || 'movie'}:${movie.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    filtered.push(movie);
+    if (filtered.length >= limit) break;
+  }
+
+  return filtered;
+}
+
 export async function listTmdbTrending({ page = 1 } = {}) {
   requireTmdbKey();
   const safePage = Math.max(1, Math.min(20, Number(page) || 1));
@@ -334,7 +372,8 @@ export async function listTmdbTrending({ page = 1 } = {}) {
 
   const movies = (data.results || [])
     .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
-    .map((item) => normalizeTmdbItem(item, item.media_type, genreMaps));
+    .map((item) => normalizeTmdbItem(item, item.media_type, genreMaps))
+    .filter((movie) => !isExcludedFromTop10(movie));
 
   return cache.set(cacheKey, {
     provider: 'TMDB API',
@@ -369,7 +408,9 @@ export async function discoverTmdbCatalog({ type = 'movie', genre = '', sort = '
     })
   ]);
 
-  const movies = (data.results || []).map((item) => normalizeTmdbItem(item, cleanType, genreMaps));
+  const movies = (data.results || [])
+    .map((item) => normalizeTmdbItem(item, cleanType, genreMaps))
+    .filter((movie) => !isExcludedFromTop10(movie));
   return cache.set(cacheKey, {
     provider: 'TMDB API',
     genre: cleanGenre || cleanType,
