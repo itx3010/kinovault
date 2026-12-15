@@ -2,75 +2,126 @@ package com.itx3010.kinovault;
 
 import android.graphics.Color;
 import android.os.Bundle;
-import android.view.View;
-import android.view.ViewGroup;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.widget.FrameLayout;
+import android.util.Log;
+import android.view.WindowManager;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-import com.getcapacitor.BridgeActivity;
-import com.getcapacitor.BridgeWebChromeClient;
+import java.io.IOException;
+import org.mozilla.geckoview.ContentBlocking;
+import org.mozilla.geckoview.GeckoResult;
+import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.geckoview.GeckoRuntimeSettings;
+import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
+import org.mozilla.geckoview.GeckoView;
 
-public class MainActivity extends BridgeActivity {
-    private View customView;
-    private WebChromeClient.CustomViewCallback customViewCallback;
-    private FrameLayout fullscreenContainer;
+public class MainActivity extends AppCompatActivity {
+    private static final String TAG = "KinoVaultGecko";
+    private static GeckoRuntime sharedRuntime;
+
+    private GeckoView geckoView;
+    private GeckoSession session;
+    private LocalAssetServer assetServer;
+    private boolean inFullScreen;
+    private boolean canGoBack;
+
+    private static synchronized GeckoRuntime getOrCreateRuntime(MainActivity activity) {
+        if (sharedRuntime == null) {
+            ContentBlocking.Settings blocking = new ContentBlocking.Settings.Builder()
+                .antiTracking(ContentBlocking.AntiTracking.DEFAULT)
+                .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
+                .build();
+
+            GeckoRuntimeSettings settings = new GeckoRuntimeSettings.Builder()
+                .contentBlocking(blocking)
+                .allowInsecureConnections(GeckoRuntimeSettings.ALLOW_ALL)
+                .consoleOutput(true)
+                .build();
+
+            sharedRuntime = GeckoRuntime.create(activity.getApplicationContext(), settings);
+        }
+        return sharedRuntime;
+    }
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(Color.parseColor("#141414"));
         getWindow().setNavigationBarColor(Color.parseColor("#141414"));
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        WebView webView = getBridge().getWebView();
-        if (webView == null) return;
+        setContentView(R.layout.activity_main);
+        geckoView = findViewById(R.id.geckoview);
+        geckoView.requestFocus();
 
-        webView.setBackgroundColor(Color.parseColor("#141414"));
-        WebSettings settings = webView.getSettings();
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setSupportMultipleWindows(false);
-        settings.setJavaScriptCanOpenWindowsAutomatically(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        assetServer = new LocalAssetServer(getAssets());
+        String baseUrl;
+        try {
+            baseUrl = assetServer.start();
+        } catch (IOException e) {
+            Log.e(TAG, "Failed to start local asset server", e);
+            finish();
+            return;
+        }
 
-        webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+        GeckoSessionSettings sessionSettings = new GeckoSessionSettings.Builder()
+            .usePrivateMode(false)
+            .allowJavascript(true)
+            .build();
+
+        session = new GeckoSession(sessionSettings);
+
+        session.setContentDelegate(new GeckoSession.ContentDelegate() {
             @Override
-            public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (customView != null) {
-                    callback.onCustomViewHidden();
-                    return;
-                }
-                customView = view;
-                customViewCallback = callback;
-
-                fullscreenContainer = new FrameLayout(MainActivity.this);
-                fullscreenContainer.setBackgroundColor(Color.BLACK);
-                fullscreenContainer.addView(
-                    view,
-                    new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                );
-
-                ViewGroup decor = (ViewGroup) getWindow().getDecorView();
-                decor.addView(
-                    fullscreenContainer,
-                    new ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                );
-                setSystemBarsVisible(false);
-            }
-
-            @Override
-            public void onHideCustomView() {
-                exitFullscreenView();
+            public void onFullScreen(@NonNull GeckoSession s, boolean fullScreen) {
+                inFullScreen = fullScreen;
+                runOnUiThread(() -> setSystemBarsVisible(!fullScreen));
             }
         });
+
+        session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+            @Override
+            public void onCanGoBack(@NonNull GeckoSession s, boolean canBack) {
+                canGoBack = canBack;
+            }
+
+            @Nullable
+            @Override
+            public GeckoResult<GeckoSession> onNewSession(
+                @NonNull GeckoSession s,
+                @NonNull String uri
+            ) {
+                return GeckoResult.fromValue(null);
+            }
+        });
+
+        session.setPermissionDelegate(new GeckoSession.PermissionDelegate() {
+            @Nullable
+            @Override
+            public GeckoResult<Integer> onContentPermissionRequest(
+                @NonNull GeckoSession s,
+                @NonNull ContentPermission perm
+            ) {
+                int type = perm.permission;
+                if (
+                    type == PERMISSION_AUTOPLAY_AUDIBLE
+                        || type == PERMISSION_AUTOPLAY_INAUDIBLE
+                        || type == PERMISSION_MEDIA_KEY_SYSTEM_ACCESS
+                        || type == PERMISSION_STORAGE_ACCESS
+                ) {
+                    return GeckoResult.fromValue(ContentPermission.VALUE_ALLOW);
+                }
+                return GeckoResult.fromValue(ContentPermission.VALUE_DENY);
+            }
+        });
+
+        session.open(getOrCreateRuntime(this));
+        geckoView.setSession(session);
+        session.loadUri(baseUrl);
     }
 
     private void setSystemBarsVisible(boolean visible) {
@@ -89,29 +140,33 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void exitFullscreenView() {
-        if (customView == null) return;
-        ViewGroup decor = (ViewGroup) getWindow().getDecorView();
-        if (fullscreenContainer != null) {
-            fullscreenContainer.removeAllViews();
-            decor.removeView(fullscreenContainer);
-            fullscreenContainer = null;
-        }
-        customView = null;
-        if (customViewCallback != null) {
-            customViewCallback.onCustomViewHidden();
-            customViewCallback = null;
-        }
-        setSystemBarsVisible(true);
-    }
-
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (customView != null) {
-            exitFullscreenView();
+        if (inFullScreen && session != null) {
+            session.exitFullScreen();
+            return;
+        }
+        if (canGoBack && session != null) {
+            session.goBack();
             return;
         }
         super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (geckoView != null) {
+            geckoView.releaseSession();
+        }
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        if (assetServer != null) {
+            assetServer.stop();
+            assetServer = null;
+        }
+        super.onDestroy();
     }
 }

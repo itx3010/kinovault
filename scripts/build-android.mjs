@@ -1,11 +1,22 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const DIST_DIR = join(ROOT, 'dist');
 const ANDROID_DIR = join(ROOT, 'android');
+const ANDROID_PUBLIC_DIR = join(ANDROID_DIR, 'app', 'src', 'main', 'assets', 'public');
 const RELEASE_DIR = join(ROOT, 'release');
 const IS_WIN = process.platform === 'win32';
 
@@ -102,9 +113,8 @@ if (!androidSdk) {
 
 const javaHome = resolveJavaHome();
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-const version = pkg.version || '1.0.0';
+const version = pkg.version || '1.1.0';
 const npmCmd = IS_WIN ? 'npm.cmd' : 'npm';
-const npxCmd = IS_WIN ? 'npx.cmd' : 'npx';
 const gradlewCmd = IS_WIN ? join(ANDROID_DIR, 'gradlew.bat') : join(ANDROID_DIR, 'gradlew');
 
 run(npmCmd, ['run', 'build'], {
@@ -116,7 +126,9 @@ run(npmCmd, ['run', 'build'], {
   }
 });
 
-run(npxCmd, ['cap', 'sync', 'android'], { cwd: ROOT });
+rmSync(ANDROID_PUBLIC_DIR, { recursive: true, force: true });
+mkdirSync(ANDROID_PUBLIC_DIR, { recursive: true });
+cpSync(DIST_DIR, ANDROID_PUBLIC_DIR, { recursive: true });
 
 const gradleEnv = {
   ...process.env,

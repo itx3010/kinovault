@@ -16,9 +16,4 @@
         <item name="android:statusBarColor">@color/cinemaBackground</item>
         <item name="android:navigationBarColor">@color/cinemaBackground</item>
     </style>
-
-    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/cinemaBackground</item>
-        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
-    </style>
 </resources>
