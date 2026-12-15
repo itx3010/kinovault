@@ -2429,3 +2429,195 @@ button {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+
+.theater-modal.tmdb-watch {
+  max-width: min(1240px, 96vw);
+  background: #0a0a0a;
+}
+
+.nfi {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+  color: #ffffff;
+}
+
+.nfi.fullscreen {
+  width: 100vw;
+  height: 100vh;
+}
+
+.nfi-top {
+  position: relative;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px clamp(12px, 2.2vw, 24px);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.94) 0%, rgba(10, 10, 10, 0.88) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.nfi-back,
+.nfi-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.nfi-back:hover,
+.nfi-icon:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.nfi-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.nfi-icon.active {
+  color: #e50914;
+}
+
+.nfi-title {
+  font-size: clamp(15px, 1.4vw, 19px);
+}
+
+.nfi-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nfi-pill {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+.nfi-menu {
+  top: 44px;
+  bottom: auto;
+  z-index: 20;
+}
+
+.nfi-sync-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  padding: 0 16px 4px;
+}
+
+.nfi-sync-row button {
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nfi-sync-row button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.nfi-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000000;
+  overflow: hidden;
+}
+
+.nfi.fullscreen .nfi-stage {
+  flex: 1;
+  aspect-ratio: auto;
+}
+
+.player-iframe.blurred {
+  filter: blur(42px) brightness(0.55);
+  transition: filter 160ms ease;
+}
+
+.nfi-blur-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 8, 12, 0.72);
+  backdrop-filter: blur(36px);
+  -webkit-backdrop-filter: blur(36px);
+}
+
+.nfi-blur-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nfi-blur-chip button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  background: #ffffff;
+  color: #000000;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.nfi-captions {
+  z-index: 4;
+  bottom: 10%;
+}
+
+.nfi-source-toast {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  background: rgba(16, 16, 16, 0.88);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .nfi-top {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .nfi-pill span {
+    display: none;
+  }
+}

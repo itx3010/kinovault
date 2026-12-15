@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { BROWSER_FILTER_STATUS, electronBridge } from '../electron';
-import type { CaptureRect, FilterStatus } from '../electron';
+import { captureRectFor, useFilterStatus, useLiveAutoBlur } from './useLiveAutoBlur';
 import {
   fetchSharedSkips,
   groupScanHits,
@@ -13,11 +12,8 @@ import {
 } from '../skips';
 import type { SkipMap, SkipRange } from '../skips';
 
-const LIVE_SCAN_INTERVAL_MS = 400;
-const LIVE_BLUR_HOLD_MS = 2000;
 const PRE_SCAN_STEP_SECONDS = 2;
 const SEEK_SETTLE_TIMEOUT_MS = 5000;
-const CAPTURE_VERTICAL_INSET = 0.12;
 const MIN_MARKED_RANGE_SECONDS = 0.5;
 
 export interface PreScanState {
@@ -32,13 +28,6 @@ interface UseContentFilterOptions {
   currentTime: number;
   playing: boolean;
   seekTo: (time: number) => void;
-}
-
-function captureRectFor(video: HTMLVideoElement): CaptureRect | null {
-  const rect = video.getBoundingClientRect();
-  if (rect.width < 8 || rect.height < 8) return null;
-  const inset = rect.height * CAPTURE_VERTICAL_INSET;
-  return { x: rect.left, y: rect.top + inset, width: rect.width, height: rect.height - inset * 2 };
 }
 
 function nextFrame(): Promise<void> {
@@ -68,35 +57,23 @@ function downloadJson(json: string, filename: string) {
 }
 
 export function useContentFilter({ videoRef, contentKey, currentTime, playing, seekTo }: UseContentFilterOptions) {
-  const bridge = useMemo(() => electronBridge(), []);
-  const [status, setStatus] = useState<FilterStatus>(
-    bridge ? { available: false, state: 'missing', message: 'Checking content filter...' } : BROWSER_FILTER_STATUS
-  );
+  const { bridge, status, setStatus } = useFilterStatus();
   const [localMap, setLocalMap] = useState<SkipMap>(() => loadLocalSkips());
   const [sharedMap, setSharedMap] = useState<SkipMap>({});
   const [pendingStart, setPendingStart] = useState<number | null>(null);
   const [autoBlur, setAutoBlur] = useState(false);
-  const [liveFlagged, setLiveFlagged] = useState(false);
   const [preScan, setPreScan] = useState<PreScanState>({ running: false, progress: 0, message: null });
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const cancelScanRef = useRef(false);
-  const liveInflightRef = useRef(false);
-  const lastLiveHitRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
     fetchSharedSkips().then((map) => alive && setSharedMap(map));
-    if (bridge) {
-      bridge
-        .filterStatus()
-        .then((next) => alive && setStatus(next))
-        .catch((err: Error) => alive && setStatus({ available: false, state: 'error', message: err.message }));
-    }
     return () => {
       alive = false;
       cancelScanRef.current = true;
     };
-  }, [bridge]);
+  }, []);
 
   const localRanges = useMemo(() => localMap[contentKey] || [], [localMap, contentKey]);
   const sharedRanges = useMemo(() => sharedMap[contentKey] || [], [sharedMap, contentKey]);
@@ -124,35 +101,14 @@ export function useContentFilter({ videoRef, contentKey, currentTime, playing, s
 
   const liveActive = autoBlur && status.available && playing && !preScan.running;
 
-  useEffect(() => {
-    if (!liveActive || !bridge) {
-      setLiveFlagged(false);
-      return;
+  const liveFlagged = useLiveAutoBlur({
+    active: liveActive,
+    getTarget: () => videoRef.current,
+    onError: (message) => {
+      setAutoBlur(false);
+      setStatus({ available: false, state: 'error', message });
     }
-    const timer = window.setInterval(async () => {
-      const video = videoRef.current;
-      if (!video || liveInflightRef.current) return;
-      const rect = captureRectFor(video);
-      if (!rect) return;
-      liveInflightRef.current = true;
-      try {
-        const result = await bridge.scanRect(rect);
-        const now = Date.now();
-        if (result.flagged) {
-          lastLiveHitRef.current = now;
-          setLiveFlagged(true);
-        } else if (now - lastLiveHitRef.current > LIVE_BLUR_HOLD_MS) {
-          setLiveFlagged(false);
-        }
-      } catch (err) {
-        setAutoBlur(false);
-        setStatus({ available: false, state: 'error', message: (err as Error).message });
-      } finally {
-        liveInflightRef.current = false;
-      }
-    }, LIVE_SCAN_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [bridge, liveActive, videoRef]);
+  });
 
   const startPreScan = useCallback(async () => {
     const video = videoRef.current;

@@ -81,6 +81,40 @@ export function saveProgressEntry(movie: MovieSummary, currentTime: number, dura
   return trimmed;
 }
 
+export function recordWatchOpen(
+  movie: MovieSummary,
+  options?: { season?: number; episode?: number }
+): Record<string, WatchProgress> {
+  const map = loadProgressMap();
+  const key = movieKey(movie);
+  const existing = map[key];
+  const fallbackDuration = movie.runtimeMinutes && movie.runtimeMinutes > 0 ? movie.runtimeMinutes * 60 : 0;
+  const sameEpisode =
+    movie.mediaType !== 'tv' ||
+    ((existing?.season || 1) === (options?.season || 1) && (existing?.episode || 1) === (options?.episode || 1));
+
+  map[key] = {
+    movie,
+    currentTime: sameEpisode && existing ? existing.currentTime : 0,
+    duration: sameEpisode && existing && existing.duration > 0 ? existing.duration : fallbackDuration,
+    updatedAt: Date.now(),
+    ...(movie.mediaType === 'tv'
+      ? { season: options?.season || existing?.season || 1, episode: options?.episode || existing?.episode || 1 }
+      : {})
+  };
+
+  const sortedEntries = Object.entries(map)
+    .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+    .slice(0, 12);
+  const trimmed = Object.fromEntries(sortedEntries);
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(trimmed));
+  } catch {
+    return trimmed;
+  }
+  return trimmed;
+}
+
 export function removeProgressEntry(key: string): Record<string, WatchProgress> {
   const map = loadProgressMap();
   delete map[key];

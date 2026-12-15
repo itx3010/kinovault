@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
-  Check,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -11,12 +10,7 @@ import {
   Moon,
   Play,
   RotateCcw,
-  Server,
-  Settings,
-  ShieldCheck,
-  ShieldOff,
   Star,
-  Tv,
   X
 } from 'lucide-react';
 import {
@@ -33,6 +27,7 @@ import type {
   WatchProgress
 } from '../types';
 import { formatClock } from '../captions';
+import { NetflixIframeFrame } from './NetflixIframeFrame';
 import { NetflixPlayer } from './NetflixPlayer';
 import { movieKey } from '../storage';
 import { PosterImage } from './PosterImage';
@@ -44,10 +39,10 @@ interface TheaterModalProps {
   onClose: () => void;
   onToggleSave: (movie: MovieSummary) => void;
   onProgressUpdate: (movie: MovieSummary, currentTime: number, duration: number) => void;
+  onRecordOpen: (movie: MovieSummary, options?: { season?: number; episode?: number }) => void;
   onSelectRelated: (movie: MovieSummary) => void;
 }
 
-const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock';
 const RESUME_MIN_SECONDS = 10;
 
 function formatDuration(minutes: number | null): string {
@@ -64,6 +59,7 @@ export function TheaterModal({
   onClose,
   onToggleSave,
   onProgressUpdate,
+  onRecordOpen,
   onSelectRelated
 }: TheaterModalProps) {
   const isTmdb = movie.source === 'tmdb';
@@ -77,18 +73,20 @@ export function TheaterModal({
   const [playerOpen, setPlayerOpen] = useState(true);
   const [playerStartAt, setPlayerStartAt] = useState(0);
 
-  const [season, setSeason] = useState(1);
-  const [episode, setEpisode] = useState(1);
-  const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+  const [season, setSeason] = useState(() => (isTmdb && mediaType === 'tv' ? savedProgress?.season || 1 : 1));
+  const [episode, setEpisode] = useState(() => (isTmdb && mediaType === 'tv' ? savedProgress?.episode || 1 : 1));
   const [shieldOverrides, setShieldOverrides] = useState<Record<string, boolean>>({});
   const [resolvedPlayer, setResolvedPlayer] = useState<PlayerResolveResponse | null>(null);
   const [playerLoading, setPlayerLoading] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [selectedServerKey, setSelectedServerKey] = useState<string>('primary:0');
 
-  const sourceMenuRef = useRef<HTMLDivElement | null>(null);
   const savedProgressRef = useRef(savedProgress);
   savedProgressRef.current = savedProgress;
+  const movieRef = useRef(movie);
+  movieRef.current = movie;
+  const onRecordOpenRef = useRef(onRecordOpen);
+  onRecordOpenRef.current = onRecordOpen;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -98,9 +96,8 @@ export function TheaterModal({
     setPlayerOpen(true);
     const resumeAt = savedProgressRef.current?.currentTime || 0;
     setPlayerStartAt(resumeAt >= RESUME_MIN_SECONDS ? resumeAt : 0);
-    setSeason(1);
-    setEpisode(1);
-    setSourceMenuOpen(false);
+    setSeason(movie.source === 'tmdb' && mediaType === 'tv' ? savedProgressRef.current?.season || 1 : 1);
+    setEpisode(movie.source === 'tmdb' && mediaType === 'tv' ? savedProgressRef.current?.episode || 1 : 1);
     setShieldOverrides({});
     setSelectedServerKey('primary:0');
 
@@ -162,15 +159,9 @@ export function TheaterModal({
   }, [isTmdb, mediaType, movie.id, movie.title, season, episode]);
 
   useEffect(() => {
-    if (!sourceMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (sourceMenuRef.current && !sourceMenuRef.current.contains(e.target as Node)) {
-        setSourceMenuOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    return () => window.removeEventListener('mousedown', onPointerDown);
-  }, [sourceMenuOpen]);
+    if (!isTmdb) return;
+    onRecordOpenRef.current(movieRef.current, mediaType === 'tv' ? { season, episode } : undefined);
+  }, [isTmdb, movie.id, mediaType, season, episode]);
 
   const activeMovie = detail || movie;
   const streams = detail?.streams || [];
@@ -180,34 +171,33 @@ export function TheaterModal({
   const nativePlayerVisible = hasNativeStream && playerOpen;
 
   useEffect(() => {
-    if (nativePlayerVisible) return;
+    if (nativePlayerVisible || isTmdb) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (sourceMenuOpen) {
-          setSourceMenuOpen(false);
-          return;
-        }
         onClose();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nativePlayerVisible, onClose, sourceMenuOpen]);
+  }, [isTmdb, nativePlayerVisible, onClose]);
 
-  const activeServer: ResolvedServerEntry | null = useMemo(() => {
-    if (!resolvedPlayer) return null;
-    const [group, idxStr] = selectedServerKey.split(':');
-    const idx = Number(idxStr) || 0;
-    if (group === 'backup' && resolvedPlayer.backups[idx]) {
-      return resolvedPlayer.backups[idx];
-    }
-    if (resolvedPlayer.servers[idx]) {
-      return resolvedPlayer.servers[idx];
-    }
-    return resolvedPlayer.servers[0] || resolvedPlayer.backups[0] || null;
-  }, [resolvedPlayer, selectedServerKey]);
+  const allServers = useMemo(() => {
+    if (!resolvedPlayer) return [] as Array<{ key: string; entry: ResolvedServerEntry }>;
+    return [
+      ...resolvedPlayer.servers.map((entry, idx) => ({ key: `primary:${idx}`, entry })),
+      ...resolvedPlayer.backups.map((entry, idx) => ({ key: `backup:${idx}`, entry }))
+    ];
+  }, [resolvedPlayer]);
+
+  const activeServerIndex = useMemo(() => {
+    if (allServers.length === 0) return 0;
+    const idx = allServers.findIndex((item) => item.key === selectedServerKey);
+    return idx >= 0 ? idx : 0;
+  }, [allServers, selectedServerKey]);
+
+  const activeServer: ResolvedServerEntry | null = allServers[activeServerIndex]?.entry || null;
 
   const effectiveSandbox = useMemo(() => {
     if (Object.prototype.hasOwnProperty.call(shieldOverrides, selectedServerKey)) {
@@ -246,9 +236,10 @@ export function TheaterModal({
     }));
   };
 
-  const selectServer = (key: string) => {
-    setSelectedServerKey(key);
-    setSourceMenuOpen(false);
+  const cycleSource = () => {
+    if (allServers.length < 2) return;
+    const next = allServers[(activeServerIndex + 1) % allServers.length];
+    setSelectedServerKey(next.key);
   };
 
   return (
@@ -261,271 +252,158 @@ export function TheaterModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="theater-modal">
-        <div className="theater-header">
-          <div className="theater-header-left">
-            <span
-              className={`hero-badge${
-                isTmdb
-                  ? mediaType === 'tv'
-                    ? ' tv'
-                    : ''
-                  : activeMovie.playbackType === 'full_movie'
-                    ? ''
-                    : ' trailer'
-              }`}
-            >
-              {isTmdb ? (
-                <>
-                  {mediaType === 'tv' ? <Tv size={11} /> : <Film size={11} />}
-                  {mediaType === 'tv' ? 'TV Series' : 'Movie'}
-                </>
-              ) : activeMovie.playbackType === 'full_movie' ? (
-                'Full Movie'
-              ) : activeMovie.playbackType === 'trailer' ? (
-                'Trailer'
-              ) : (
-                'Details'
-              )}
-            </span>
-            <h2 className="theater-header-title" title={activeMovie.title}>
-              {activeMovie.title}
-            </h2>
-            {isTmdb && mediaType === 'tv' ? (
-              <span className="theater-ep-pill tabular">
-                S{season} · E{episode}
-              </span>
-            ) : null}
-          </div>
+      <div className={`theater-modal${isTmdb ? ' tmdb-watch' : ''}`}>
+        {isTmdb ? (
+          <NetflixIframeFrame
+            title={activeMovie.title}
+            episodeLabel={
+              mediaType === 'tv' ? `S${season}:E${episode}` : activeMovie.year ? String(activeMovie.year) : null
+            }
+            saved={saved}
+            lightsOut={lightsOut}
+            loading={playerLoading}
+            error={playerError}
+            activeServer={activeServer}
+            serverCount={allServers.length}
+            activeServerIndex={activeServerIndex}
+            effectiveSandbox={effectiveSandbox}
+            onClose={onClose}
+            onCycleSource={cycleSource}
+            onTogglePopupShield={togglePopupShield}
+            onToggleSave={() => onToggleSave(movie)}
+            onToggleLightsOut={() => setLightsOut((v) => !v)}
+          />
+        ) : (
+          <>
+            <div className="theater-header">
+              <div className="theater-header-left">
+                <span className={`hero-badge${activeMovie.playbackType === 'full_movie' ? '' : ' trailer'}`}>
+                  {activeMovie.playbackType === 'full_movie'
+                    ? 'Full Movie'
+                    : activeMovie.playbackType === 'trailer'
+                      ? 'Trailer'
+                      : 'Details'}
+                </span>
+                <h2 className="theater-header-title" title={activeMovie.title}>
+                  {activeMovie.title}
+                </h2>
+              </div>
 
-          <div className="theater-header-actions">
-            {isTmdb ? (
-              <div className="source-menu-anchor" ref={sourceMenuRef}>
+              <div className="theater-header-actions">
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-haspopup="menu"
-                  aria-expanded={sourceMenuOpen}
-                  aria-label="Switch stream source and playback settings"
-                  title="Switch Source"
-                  onClick={() => setSourceMenuOpen((prev) => !prev)}
+                  onClick={() => setLightsOut((v) => !v)}
+                  aria-pressed={lightsOut}
+                  aria-label={lightsOut ? 'Turn theater lights up' : 'Dim theater lights'}
+                  title={lightsOut ? 'Lights up' : 'Theater lights out'}
                 >
-                  <Settings size={16} />
+                  <Moon size={16} />
                 </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => onToggleSave(movie)}
+                  aria-pressed={saved}
+                  aria-label={saved ? 'Remove from watchlist' : 'Add to watchlist'}
+                  title={saved ? 'Saved in watchlist' : 'Add to watchlist'}
+                >
+                  <Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onClose}
+                  aria-label="Close theater (Escape)"
+                  title="Close (Esc)"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
 
-                {sourceMenuOpen ? (
-                  <div className="source-popover" role="menu" aria-label="Stream sources and shield">
-                    <div className="source-popover-section">
-                      <div className="source-popover-label">Sources</div>
-                      {(resolvedPlayer?.servers || []).length > 0 ? (
-                        resolvedPlayer!.servers.map((srv, idx) => {
-                          const key = `primary:${idx}`;
-                          const isSelected = selectedServerKey === key;
-                          return (
-                            <button
-                              key={`${srv.name}-${idx}`}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={isSelected}
-                              className="source-option"
-                              onClick={() => selectServer(key)}
-                            >
-                              <span>{srv.name}</span>
-                              {isSelected ? <Check size={14} /> : null}
-                            </button>
-                          );
-                        })
-                      ) : (
-                        <div className="source-popover-empty">No primary sources</div>
-                      )}
-                    </div>
-
-                    {resolvedPlayer && resolvedPlayer.backups.length > 0 ? (
-                      <div className="source-popover-section">
-                        <div className="source-popover-label">Backups</div>
-                        {resolvedPlayer.backups.map((srv, idx) => {
-                          const key = `backup:${idx}`;
-                          const isSelected = selectedServerKey === key;
-                          return (
-                            <button
-                              key={`${srv.name}-${idx}`}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={isSelected}
-                              className="source-option"
-                              onClick={() => selectServer(key)}
-                            >
-                              <span>{srv.name}</span>
-                              {isSelected ? <Check size={14} /> : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-
-                    <div className="source-popover-footer">
-                      <button
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={effectiveSandbox}
-                        className={`source-shield-row${effectiveSandbox ? ' on' : ' off'}`}
-                        onClick={togglePopupShield}
-                      >
-                        <span className="source-shield-label">
-                          {effectiveSandbox ? <ShieldCheck size={14} /> : <ShieldOff size={14} />}
-                          Popup Shield
-                        </span>
-                        <span className="source-shield-state">{effectiveSandbox ? 'ON' : 'OFF'}</span>
+            <div className="player-stage">
+              {loading ? (
+                <div className="player-placeholder">
+                  <Loader2 size={28} className="spin" />
+                  <div>Loading stream...</div>
+                </div>
+              ) : error ? (
+                <div className="player-placeholder">
+                  <AlertCircle size={28} />
+                  <div>{error}</div>
+                  {activeMovie.externalUrl ? (
+                    <a
+                      href={activeMovie.externalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-secondary"
+                    >
+                      Open source page
+                      <ExternalLink size={15} />
+                    </a>
+                  ) : null}
+                </div>
+              ) : activeStream ? (
+                <div className="player-launch">
+                  <PosterImage
+                    src={activeMovie.backdropUrl || activeMovie.posterUrl}
+                    title={activeMovie.title}
+                    year={activeMovie.year}
+                    className="player-launch-art"
+                  />
+                  <div className="player-launch-actions">
+                    {playerStartAt >= RESUME_MIN_SECONDS ? (
+                      <>
+                        <button type="button" className="btn btn-primary" onClick={() => openPlayer(playerStartAt)}>
+                          <Play size={18} fill="currentColor" />
+                          Resume from {formatClock(playerStartAt)}
+                        </button>
+                        <button type="button" className="btn btn-secondary" onClick={() => openPlayer(0)}>
+                          <RotateCcw size={16} />
+                          Start over
+                        </button>
+                      </>
+                    ) : (
+                      <button type="button" className="btn btn-primary" onClick={() => openPlayer(0)}>
+                        <Play size={18} fill="currentColor" />
+                        Play
                       </button>
-                    </div>
+                    )}
                   </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setLightsOut((v) => !v)}
-              aria-pressed={lightsOut}
-              aria-label={lightsOut ? 'Turn theater lights up' : 'Dim theater lights'}
-              title={lightsOut ? 'Lights up' : 'Theater lights out'}
-            >
-              <Moon size={16} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => onToggleSave(movie)}
-              aria-pressed={saved}
-              aria-label={saved ? 'Remove from watchlist' : 'Add to watchlist'}
-              title={saved ? 'Saved in watchlist' : 'Add to watchlist'}
-            >
-              <Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onClose}
-              aria-label="Close theater (Escape)"
-              title="Close (Esc)"
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </div>
-
-        <div className="player-stage">
-          {isTmdb ? (
-            playerLoading ? (
-              <div className="player-placeholder">
-                <Loader2 size={28} className="spin" />
-                <div>Starting playback...</div>
-              </div>
-            ) : playerError ? (
-              <div className="player-placeholder">
-                <AlertCircle size={28} />
-                <div>{playerError}</div>
-              </div>
-            ) : activeServer ? (
-              <iframe
-                key={`${activeServer.url}:${effectiveSandbox ? 'shielded' : 'open'}`}
-                src={activeServer.url}
-                title={`${activeMovie.title} — ${activeServer.name}`}
-                width="100%"
-                height="100%"
-                frameBorder="0"
-                allowFullScreen
-                allow="encrypted-media; autoplay *; fullscreen *"
-                referrerPolicy={activeServer.referrer || 'no-referrer'}
-                sandbox={effectiveSandbox ? IFRAME_SANDBOX : undefined}
-                className="player-iframe"
-              />
-            ) : (
-              <div className="player-placeholder">
-                <Server size={28} />
-                <div>No playback source available.</div>
-              </div>
-            )
-          ) : loading ? (
-            <div className="player-placeholder">
-              <Loader2 size={28} className="spin" />
-              <div>Loading stream...</div>
+                </div>
+              ) : youtubeKey ? (
+                <iframe
+                  className="player-iframe"
+                  src={`https://www.youtube.com/embed/${encodeURIComponent(youtubeKey)}?autoplay=1&rel=0`}
+                  title={`${activeMovie.title} trailer`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                  allowFullScreen
+                />
+              ) : (
+                <div className="player-placeholder">
+                  <Film size={28} />
+                  <div>
+                    {movie.source === 'imdb'
+                      ? 'Copyrighted theatrical release — open IMDb or legal streaming platforms to watch.'
+                      : 'No browser-playable stream was found for this title.'}
+                  </div>
+                  {activeMovie.externalUrl ? (
+                    <a
+                      href={activeMovie.externalUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-primary"
+                    >
+                      Open official page
+                      <ExternalLink size={15} />
+                    </a>
+                  ) : null}
+                </div>
+              )}
             </div>
-          ) : error ? (
-            <div className="player-placeholder">
-              <AlertCircle size={28} />
-              <div>{error}</div>
-              {activeMovie.externalUrl ? (
-                <a
-                  href={activeMovie.externalUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-secondary"
-                >
-                  Open source page
-                  <ExternalLink size={15} />
-                </a>
-              ) : null}
-            </div>
-          ) : activeStream ? (
-            <div className="player-launch">
-              <PosterImage
-                src={activeMovie.backdropUrl || activeMovie.posterUrl}
-                title={activeMovie.title}
-                year={activeMovie.year}
-                className="player-launch-art"
-              />
-              <div className="player-launch-actions">
-                {playerStartAt >= RESUME_MIN_SECONDS ? (
-                  <>
-                    <button type="button" className="btn btn-primary" onClick={() => openPlayer(playerStartAt)}>
-                      <Play size={18} fill="currentColor" />
-                      Resume from {formatClock(playerStartAt)}
-                    </button>
-                    <button type="button" className="btn btn-secondary" onClick={() => openPlayer(0)}>
-                      <RotateCcw size={16} />
-                      Start over
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="btn btn-primary" onClick={() => openPlayer(0)}>
-                    <Play size={18} fill="currentColor" />
-                    Play
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : youtubeKey ? (
-            <iframe
-              className="player-iframe"
-              src={`https://www.youtube.com/embed/${encodeURIComponent(youtubeKey)}?autoplay=1&rel=0`}
-              title={`${activeMovie.title} trailer`}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-              allowFullScreen
-            />
-          ) : (
-            <div className="player-placeholder">
-              <Film size={28} />
-              <div>
-                {movie.source === 'imdb'
-                  ? 'Copyrighted theatrical release — open IMDb or legal streaming platforms to watch.'
-                  : 'No browser-playable stream was found for this title.'}
-              </div>
-              {activeMovie.externalUrl ? (
-                <a
-                  href={activeMovie.externalUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn btn-primary"
-                >
-                  Open official page
-                  <ExternalLink size={15} />
-                </a>
-              ) : null}
-            </div>
-          )}
-        </div>
+          </>
+        )}
 
         {nativePlayerVisible ? (
           <NetflixPlayer

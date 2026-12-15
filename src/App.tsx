@@ -27,6 +27,7 @@ import {
   loadProgressMap,
   loadWatchlist,
   movieKey,
+  recordWatchOpen,
   removeProgressEntry,
   saveProgressEntry,
   saveWatchlist
@@ -341,6 +342,10 @@ export function App() {
 
   const handleProgressUpdate = useCallback((movie: MovieSummary, currentTime: number, duration: number) => {
     setProgressMap(saveProgressEntry(movie, currentTime, duration));
+  }, []);
+
+  const handleRecordOpen = useCallback((movie: MovieSummary, options?: { season?: number; episode?: number }) => {
+    setProgressMap(recordWatchOpen(movie, options));
   }, []);
 
   const handleRemoveProgress = useCallback((key: string) => {
@@ -844,6 +849,7 @@ export function App() {
           onClose={() => setSelectedMovie(null)}
           onToggleSave={toggleWatchlist}
           onProgressUpdate={handleProgressUpdate}
+          onRecordOpen={handleRecordOpen}
           onSelectRelated={(related) => setSelectedMovie(related)}
         />
       ) : null}

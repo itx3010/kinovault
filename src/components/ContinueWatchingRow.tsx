@@ -13,8 +13,11 @@ interface ContinueWatchingRowProps {
 
 const FINISHED_RATIO = 0.95;
 
-function subtitleFor(movie: MovieSummary): string {
-  if (movie.mediaType === 'tv') return 'S1:E1';
+function subtitleFor(progress: WatchProgress): string {
+  const { movie } = progress;
+  if (movie.mediaType === 'tv') {
+    return `S${progress.season || 1}:E${progress.episode || 1}`;
+  }
   return [movie.year, movie.genres[0]].filter(Boolean).join(' · ');
 }
 
@@ -26,7 +29,7 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
   const entries = useMemo(
     () =>
       Object.entries(progressMap)
-        .filter(([, p]) => p.duration > 0 && p.currentTime / p.duration <= FINISHED_RATIO)
+        .filter(([, p]) => p.duration <= 0 || p.currentTime / p.duration <= FINISHED_RATIO)
         .sort((a, b) => b[1].updatedAt - a[1].updatedAt),
     [progressMap]
   );
@@ -70,7 +73,11 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
         <div ref={scrollerRef} className="nf-row-track" onScroll={updateScrollState}>
           {entries.map(([key, progress]) => {
             const { movie } = progress;
-            const ratio = Math.min(1, progress.currentTime / progress.duration);
+            const hasTimedProgress = progress.duration > 0 && progress.currentTime > 0;
+            const ratio = hasTimedProgress ? Math.min(1, progress.currentTime / progress.duration) : 0.06;
+            const rightLabel = hasTimedProgress
+              ? formatTimeLeft(progress.duration - progress.currentTime)
+              : 'Resume';
             return (
               <div key={key || movieKey(movie)} className="nf-tile cw-tile">
                 <div
@@ -116,8 +123,8 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
                     {movie.title}
                   </div>
                   <div className="cw-sub tabular">
-                    <span>{subtitleFor(movie)}</span>
-                    <span>{formatTimeLeft(progress.duration - progress.currentTime)}</span>
+                    <span>{subtitleFor(progress)}</span>
+                    <span>{rightLabel}</span>
                   </div>
                 </div>
               </div>

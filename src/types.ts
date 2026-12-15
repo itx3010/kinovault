@@ -144,4 +144,6 @@ export interface WatchProgress {
   currentTime: number;
   duration: number;
   updatedAt: number;
+  season?: number;
+  episode?: number;
 }
