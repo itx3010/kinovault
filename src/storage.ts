@@ -2,12 +2,19 @@ import type { MediaType, MovieSummary, Top10Range, WatchProgress } from './types
 
 const THEME_KEY = 'kinovault:theme';
 const WATCHLIST_KEY = 'kinovault:watchlist';
+const MY_LIST_KEY = 'kinovault:my_list';
 const PROGRESS_KEY = 'kinovault:progress';
 const POPUP_SHIELD_KEY = 'kinovault:popup_shield';
 const SKIPS_KEY = 'kinovault:skips';
 const MIGRATION_V1_KEY = 'kinovault:storage_migration_v1';
 const TOP10_RANGE_KEY = 'kinovault:top10_range';
 const TOP10_PREV_KEY = 'kinovault:top10_prev';
+const RECENT_SEARCHES_KEY = 'kinovault:recent_searches';
+const TITLE_SERVERS_KEY = 'kinovault:title_servers';
+const PREFERRED_SERVER_KEY = 'kinovault:preferred_server';
+
+const MAX_RECENT_SEARCHES = 8;
+const MAX_TITLE_SERVERS = 100;
 
 export type RankChange =
   | { kind: 'up'; delta: number }
@@ -86,20 +93,22 @@ export function runLegacyStorageMigration(storage: StorageLike | null = defaultS
   try {
     if (storage.getItem(MIGRATION_V1_KEY) === 'done') return false;
 
-    const rawWatchlist = storage.getItem(WATCHLIST_KEY);
-    if (rawWatchlist) {
-      try {
-        const parsed = JSON.parse(rawWatchlist);
-        if (Array.isArray(parsed)) {
-          const cleaned = parsed.filter(isValidStoredMovie);
-          if (cleaned.length !== parsed.length) {
-            storage.setItem(WATCHLIST_KEY, JSON.stringify(cleaned));
+    for (const listKey of [WATCHLIST_KEY, MY_LIST_KEY]) {
+      const rawList = storage.getItem(listKey);
+      if (rawList) {
+        try {
+          const parsed = JSON.parse(rawList);
+          if (Array.isArray(parsed)) {
+            const cleaned = parsed.filter(isValidStoredMovie);
+            if (cleaned.length !== parsed.length) {
+              storage.setItem(listKey, JSON.stringify(cleaned));
+            }
+          } else {
+            storage.setItem(listKey, '[]');
           }
-        } else {
-          storage.setItem(WATCHLIST_KEY, '[]');
+        } catch {
+          storage.setItem(listKey, '[]');
         }
-      } catch {
-        storage.setItem(WATCHLIST_KEY, '[]');
       }
     }
 
@@ -207,10 +216,9 @@ export function savePopupShield(enabled: boolean): void {
   }
 }
 
-export function loadWatchlist(): MovieSummary[] {
+function parseMovieArray(raw: string | null): MovieSummary[] {
+  if (!raw) return [];
   try {
-    const raw = localStorage.getItem(WATCHLIST_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter(isValidStoredMovie) : [];
   } catch {
@@ -218,9 +226,49 @@ export function loadWatchlist(): MovieSummary[] {
   }
 }
 
-export function saveWatchlist(items: MovieSummary[]): void {
+export function loadWatchlist(storage: StorageLike | null = defaultStorage()): MovieSummary[] {
+  if (!storage) return [];
   try {
-    localStorage.setItem(WATCHLIST_KEY, JSON.stringify(items));
+    const primaryRaw = storage.getItem(MY_LIST_KEY);
+    const legacyRaw = storage.getItem(WATCHLIST_KEY);
+    const primary = parseMovieArray(primaryRaw);
+    const legacy = parseMovieArray(legacyRaw);
+
+    if (primaryRaw !== null && legacyRaw === null) {
+      return primary;
+    }
+    if (primaryRaw === null && legacyRaw !== null) {
+      try {
+        storage.setItem(MY_LIST_KEY, JSON.stringify(legacy));
+      } catch {
+        return legacy;
+      }
+      return legacy;
+    }
+
+    const seen = new Set<string>();
+    const merged: MovieSummary[] = [];
+    for (const item of [...primary, ...legacy]) {
+      const key = movieKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+    return merged;
+  } catch {
+    return [];
+  }
+}
+
+export function saveWatchlist(
+  items: MovieSummary[],
+  storage: StorageLike | null = defaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    const payload = JSON.stringify(items);
+    storage.setItem(MY_LIST_KEY, payload);
+    storage.setItem(WATCHLIST_KEY, payload);
   } catch {
     return;
   }
@@ -316,6 +364,162 @@ export function removeProgressEntry(key: string): Record<string, WatchProgress> 
     return map;
   }
   return map;
+}
+
+export function clearWatchHistory(storage: StorageLike | null = defaultStorage()): Record<string, WatchProgress> {
+  if (storage) {
+    try {
+      storage.removeItem(PROGRESS_KEY);
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+export function loadRecentSearches(storage: StorageLike | null = defaultStorage()): string[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
+      .slice(0, MAX_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentSearch(
+  query: string,
+  storage: StorageLike | null = defaultStorage()
+): string[] {
+  const clean = String(query || '').trim();
+  const current = loadRecentSearches(storage);
+  if (!clean) return current;
+  const lower = clean.toLowerCase();
+  const next = [clean, ...current.filter((item) => item.toLowerCase() !== lower)].slice(0, MAX_RECENT_SEARCHES);
+  if (storage) {
+    try {
+      storage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+    } catch {
+      return next;
+    }
+  }
+  return next;
+}
+
+export function removeRecentSearch(
+  query: string,
+  storage: StorageLike | null = defaultStorage()
+): string[] {
+  const lower = String(query || '').trim().toLowerCase();
+  const next = loadRecentSearches(storage).filter((item) => item.toLowerCase() !== lower);
+  if (storage) {
+    try {
+      storage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+    } catch {
+      return next;
+    }
+  }
+  return next;
+}
+
+export function clearRecentSearches(storage: StorageLike | null = defaultStorage()): string[] {
+  if (storage) {
+    try {
+      storage.removeItem(RECENT_SEARCHES_KEY);
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+interface TitleServerEntry {
+  name: string;
+  updatedAt: number;
+}
+
+function loadTitleServersMap(storage: StorageLike | null): Record<string, TitleServerEntry> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(TITLE_SERVERS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, TitleServerEntry> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        val &&
+        typeof val === 'object' &&
+        typeof (val as TitleServerEntry).name === 'string' &&
+        (val as TitleServerEntry).name.trim()
+      ) {
+        out[key] = {
+          name: (val as TitleServerEntry).name.trim(),
+          updatedAt: Number((val as TitleServerEntry).updatedAt) || 0
+        };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function loadSavedServerForTitle(
+  titleKey: string,
+  storage: StorageLike | null = defaultStorage()
+): string | null {
+  const map = loadTitleServersMap(storage);
+  return map[titleKey]?.name || null;
+}
+
+export function saveServerForTitle(
+  titleKey: string,
+  serverName: string,
+  storage: StorageLike | null = defaultStorage()
+): void {
+  if (!storage || !titleKey || !serverName.trim()) return;
+  try {
+    const map = loadTitleServersMap(storage);
+    map[titleKey] = { name: serverName.trim(), updatedAt: Date.now() };
+    const trimmed = Object.fromEntries(
+      Object.entries(map)
+        .sort((a, b) => b[1].updatedAt - a[1].updatedAt)
+        .slice(0, MAX_TITLE_SERVERS)
+    );
+    storage.setItem(TITLE_SERVERS_KEY, JSON.stringify(trimmed));
+  } catch {
+    return;
+  }
+}
+
+export function loadPreferredServer(storage: StorageLike | null = defaultStorage()): string {
+  if (!storage) return '';
+  try {
+    return (storage.getItem(PREFERRED_SERVER_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function savePreferredServer(
+  serverName: string,
+  storage: StorageLike | null = defaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    const clean = serverName.trim();
+    if (clean) storage.setItem(PREFERRED_SERVER_KEY, clean);
+    else storage.removeItem(PREFERRED_SERVER_KEY);
+  } catch {
+    return;
+  }
 }
 
 export function loadTop10Range(

@@ -1,22 +1,50 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, Loader2, Server, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  Server,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  X
+} from 'lucide-react';
 import {
   hasStaticTmdbOverride,
   isStaticMode,
   loadStaticPlayerConfig,
+  resolvePlayerUrls,
   saveStaticPlayerConfig,
   saveTmdbKey
 } from '../api';
+import { getRuntimeModeLabel } from '../capacitor';
+import {
+  clearWatchHistory,
+  loadPopupShield,
+  loadPreferredServer,
+  savePopupShield,
+  savePreferredServer
+} from '../storage';
 import type { ProviderStatus } from '../types';
 
 interface ProviderSettingsModalProps {
   status: ProviderStatus | null;
+  watchHistoryCount?: number;
   onClose: () => void;
   onUpdated: (next: ProviderStatus) => void;
+  onWatchHistoryCleared?: () => void;
 }
 
-export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSettingsModalProps) {
-  const initialPlayer = isStaticMode ? loadStaticPlayerConfig() : { playerBaseUrl: 'https://example.com', serversJson: '' };
+export function ProviderSettingsModal({
+  status,
+  watchHistoryCount = 0,
+  onClose,
+  onUpdated,
+  onWatchHistoryCleared
+}: ProviderSettingsModalProps) {
+  const initialPlayer = isStaticMode
+    ? loadStaticPlayerConfig()
+    : { playerBaseUrl: 'https://example.com', serversJson: '' };
 
   const [tmdbKey, setTmdbKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -28,6 +56,16 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [playerSuccess, setPlayerSuccess] = useState<string | null>(null);
 
+  const [availableServers, setAvailableServers] = useState<string[]>([]);
+  const [preferredServer, setPreferredServer] = useState<string>(() => loadPreferredServer());
+  const [popupShield, setPopupShield] = useState<boolean>(() => loadPopupShield());
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [historyClearedNotice, setHistoryClearedNotice] = useState(false);
+  const [serverRefreshTick, setServerRefreshTick] = useState(0);
+
+  const appVersion = typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '1.1.0';
+  const runtimeMode = getRuntimeModeLabel();
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -38,6 +76,24 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    resolvePlayerUrls({ type: 'movie', id: '278' }, controller.signal)
+      .then((res) => {
+        const seen = new Set<string>();
+        const names: string[] = [];
+        for (const entry of [...res.servers, ...res.backups]) {
+          const clean = entry.name.trim();
+          if (!clean || seen.has(clean.toLowerCase())) continue;
+          seen.add(clean.toLowerCase());
+          names.push(clean);
+        }
+        setAvailableServers(names);
+      })
+      .catch(() => setAvailableServers([]));
+    return () => controller.abort();
+  }, [serverRefreshTick]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +144,7 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
     try {
       const nextStatus = saveStaticPlayerConfig({ playerBaseUrl, serversJson });
       onUpdated(nextStatus);
+      setServerRefreshTick((v) => v + 1);
       setPlayerSuccess('Player configuration saved locally in this browser.');
     } catch (err) {
       setPlayerError(err instanceof Error ? err.message : 'Invalid player configuration.');
@@ -101,15 +158,41 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
     setPlayerBaseUrl('https://example.com');
     setServersJson('');
     onUpdated(nextStatus);
+    setServerRefreshTick((v) => v + 1);
     setPlayerSuccess('Reset player sources to default placeholders.');
   };
+
+  const handlePreferredServerChange = (next: string) => {
+    setPreferredServer(next);
+    savePreferredServer(next);
+  };
+
+  const handleTogglePopupShield = () => {
+    setPopupShield((prev) => {
+      const next = !prev;
+      savePopupShield(next);
+      return next;
+    });
+  };
+
+  const handleConfirmClearHistory = () => {
+    clearWatchHistory();
+    setConfirmClearHistory(false);
+    setHistoryClearedNotice(true);
+    onWatchHistoryCleared?.();
+  };
+
+  const serverChoices =
+    preferredServer && !availableServers.some((name) => name.toLowerCase() === preferredServer.toLowerCase())
+      ? [preferredServer, ...availableServers]
+      : availableServers;
 
   return (
     <div
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Live Movie API Settings"
+      aria-label="Settings"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -118,9 +201,9 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
         <div className="section-header" style={{ marginBottom: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <KeyRound size={18} />
-            <h2 className="section-title">Live Movie APIs</h2>
+            <h2 className="section-title">Settings</h2>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close API settings">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
             <X size={16} />
           </button>
         </div>
@@ -135,21 +218,116 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
                 {status?.releasesProvider.mode || 'Add your TMDB API key'}
               </div>
             </div>
-            <span className="status-badge">
+            <span className={`status-badge${status?.tmdbConfigured ? '' : ' warn'}`}>
               <span className="live-dot" />
               {status?.tmdbConfigured ? 'Active' : 'Setup'}
             </span>
           </div>
         </div>
 
-        <form onSubmit={handleSave} className="field-group">
+        <div className="settings-section settings-divider">
+          <div className="settings-section-title">Playback &amp; Safety</div>
+
+          <div className="field-group">
+            <label htmlFor="preferred-server-select" className="field-label">
+              Preferred default server
+            </label>
+            <span className="field-help">
+              Used when opening a title for the first time. Individual titles still remember the last server you picked.
+            </span>
+            <select
+              id="preferred-server-select"
+              className="field-input settings-select"
+              value={preferredServer}
+              onChange={(e) => handlePreferredServerChange(e.target.value)}
+            >
+              <option value="">Auto (first available server)</option>
+              {serverChoices.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="settings-toggle-row">
+            <div className="settings-toggle-copy">
+              <div className="field-label">Popup Shield (Embed Sandbox)</div>
+              <span className="field-help">
+                Blocks popup windows and top-level redirects inside player embeds. Turn OFF if a specific server refuses to load.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={popupShield}
+              className={`nfi-control-pill nfi-shield-btn ${popupShield ? 'on' : 'off'}`}
+              onClick={handleTogglePopupShield}
+            >
+              {popupShield ? <ShieldCheck size={15} /> : <ShieldOff size={15} />}
+              <span>{popupShield ? 'ON' : 'OFF'}</span>
+            </button>
+          </div>
+
+          <div className="settings-history-row">
+            <div className="settings-toggle-copy">
+              <div className="field-label">Continue Watching history</div>
+              <span className="field-help">
+                {watchHistoryCount > 0
+                  ? `${watchHistoryCount} ${watchHistoryCount === 1 ? 'title' : 'titles'} saved locally.`
+                  : 'No watch history saved.'}
+              </span>
+            </div>
+
+            {confirmClearHistory ? (
+              <div className="settings-inline-confirm" role="alert">
+                <span>Clear all?</span>
+                <button
+                  type="button"
+                  className="btn btn-danger-outline btn-compact"
+                  onClick={handleConfirmClearHistory}
+                >
+                  Confirm
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-compact"
+                  onClick={() => setConfirmClearHistory(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger-outline btn-compact"
+                disabled={watchHistoryCount === 0}
+                onClick={() => {
+                  setHistoryClearedNotice(false);
+                  setConfirmClearHistory(true);
+                }}
+              >
+                <Trash2 size={14} />
+                Clear history
+              </button>
+            )}
+          </div>
+          {historyClearedNotice ? (
+            <div className="field-success" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <CheckCircle2 size={14} />
+              Watch history cleared.
+            </div>
+          ) : null}
+        </div>
+
+        <form onSubmit={handleSave} className="field-group settings-divider">
           <label htmlFor="tmdb-key-input" className="field-label">
             TMDB API Key (v3 key or v4 Read Access Token)
           </label>
           <span className="field-help">
             {isStaticMode
-              ? 'Stored only in your browser (localStorage) — never uploaded to GitHub. Unlocks live TMDB trending, search, and IMDb lookup.'
-              : 'Add a free TMDB key to unlock TMDB trending charts, multi-search, full cast lists, and IMDb lookup.'}
+              ? 'Stored only in your browser (localStorage) — never uploaded to GitHub. Unlocks live TMDB trending, search, and episodes.'
+              : 'Add a free TMDB key to unlock TMDB trending charts, multi-search, full cast lists, and episode guides.'}
           </span>
           <input
             id="tmdb-key-input"
@@ -171,7 +349,7 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
           <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
             <button type="submit" className="btn btn-primary" disabled={submitting || !tmdbKey.trim()}>
               {submitting ? <Loader2 size={15} className="spin" /> : null}
-              Verify & Save Key
+              Verify &amp; Save Key
             </button>
             {(!isStaticMode && status?.tmdbConfigured) || (isStaticMode && hasStaticTmdbOverride()) ? (
               <button
@@ -230,7 +408,14 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
             </div>
           </form>
         ) : null}
+
+        <div className="settings-footer settings-divider">
+          <span className="settings-version tabular">KinoVault v{appVersion}</span>
+          <span className="settings-mode-badge">{runtimeMode}</span>
+        </div>
       </div>
     </div>
   );
 }
+
+export default ProviderSettingsModal;

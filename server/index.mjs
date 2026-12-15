@@ -11,6 +11,7 @@ import {
   getProviderStatus,
   getReleaseMovieDetail,
   getTmdbItemDetail,
+  getTmdbSeasonDetail,
   getTmdbTop10,
   listReleaseMovies,
   listTmdbTrending,
@@ -175,6 +176,14 @@ export function createAppServer() {
           page: searchParams.get('page') || 1
         });
         return sendJson(res, 200, result);
+      }
+
+      const tmdbSeasonMatch = pathname.match(/^\/api\/tmdb\/tv\/([^/]+)\/season\/(\d+)$/);
+      if (tmdbSeasonMatch && req.method === 'GET') {
+        const id = decodeURIComponent(tmdbSeasonMatch[1]);
+        const seasonNum = Number(tmdbSeasonMatch[2]);
+        const seasonDetail = await getTmdbSeasonDetail(id, seasonNum);
+        return sendJson(res, 200, seasonDetail);
       }
 
       const tmdbDetailMatch = pathname.match(/^\/api\/tmdb\/detail\/(movie|tv)\/([^/]+)$/);

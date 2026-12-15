@@ -9,6 +9,7 @@ import {
   staticFetchGenres,
   staticFetchTmdbDetail,
   staticFetchTmdbDiscover,
+  staticFetchTmdbSeason,
   staticFetchTmdbTop10,
   staticFetchTmdbTrending,
   staticResolveImdbId,
@@ -25,6 +26,7 @@ import type {
   MovieSource,
   PlayerResolveResponse,
   ProviderStatus,
+  SeasonDetail,
   Top10Range,
   Top10Response
 } from './types';
@@ -39,23 +41,84 @@ export {
 
 const TOP10_CLIENT_TTL_MS = 15 * 60 * 1000;
 const top10MemoryCache = new Map<string, { value: Top10Response; expiresAt: number }>();
+const seasonMemoryCache = new Map<string, { value: SeasonDetail; expiresAt: number }>();
 
 export function clearTop10Cache(type?: MediaType, range?: Top10Range): void {
   if (type && range) {
     top10MemoryCache.delete(`${type}:${range}`);
   } else {
     top10MemoryCache.clear();
+    seasonMemoryCache.clear();
   }
   clearStaticTop10Cache();
 }
 
-async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { signal, headers: { Accept: 'application/json' } });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+function waitBackoff(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(signal?.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function apiGet<T>(path: string, signal?: AbortSignal, timeoutMs = 12000, maxRetries = 2): Promise<T> {
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) {
+      throw signal.reason || new DOMException('Aborted', 'AbortError');
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const onCallerAbort = () => controller.abort();
+    signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    try {
+      const res = await fetch(path, { signal: controller.signal, headers: { Accept: 'application/json' } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.error || `Request failed (${res.status})`) as Error & { status?: number };
+        err.status = res.status;
+        if (attempt < maxRetries && isRetryableStatus(res.status)) {
+          lastError = err;
+          await waitBackoff(350 * 2 ** attempt, signal);
+          continue;
+        }
+        throw err;
+      }
+      return data as T;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      lastError = err;
+      const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 0;
+      const shouldRetry = attempt < maxRetries && (status === 0 || isRetryableStatus(status));
+      if (!shouldRetry) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw new Error('Request timed out. Please retry.');
+        }
+        throw err;
+      }
+      await waitBackoff(350 * 2 ** attempt, signal);
+    } finally {
+      window.clearTimeout(timer);
+      signal?.removeEventListener('abort', onCallerAbort);
+    }
   }
-  return data as T;
+  throw lastError instanceof Error ? lastError : new Error('Request failed');
 }
 
 export function fetchGenres(signal?: AbortSignal): Promise<GenresResponse> {
@@ -150,6 +213,27 @@ export function fetchTmdbDetail(
 ): Promise<MovieDetail> {
   if (isStaticMode) return staticFetchTmdbDetail(type, id, signal);
   return apiGet<MovieDetail>(`/api/tmdb/detail/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, signal);
+}
+
+export async function fetchTmdbSeason(
+  id: string,
+  seasonNumber: number,
+  signal?: AbortSignal
+): Promise<SeasonDetail> {
+  const safeSeason = Math.max(1, Math.min(99, Math.floor(Number(seasonNumber)) || 1));
+  const cacheKey = `${id}:${safeSeason}`;
+  const cached = seasonMemoryCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.value;
+  }
+  const data = isStaticMode
+    ? await staticFetchTmdbSeason(id, safeSeason, signal)
+    : await apiGet<SeasonDetail>(
+        `/api/tmdb/tv/${encodeURIComponent(id)}/season/${safeSeason}`,
+        signal
+      );
+  seasonMemoryCache.set(cacheKey, { value: data, expiresAt: Date.now() + TOP10_CLIENT_TTL_MS });
+  return data;
 }
 
 export function resolvePlayerUrls(

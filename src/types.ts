@@ -1,8 +1,13 @@
 export type MovieSource = 'apple' | 'imdb' | 'tmdb';
 export type MediaType = 'movie' | 'tv';
 export type Top10Range = 'day' | 'week';
+export type BrowseSort = 'popular' | 'newest' | 'top_rated';
 export type PlaybackType = 'embed' | 'trailer' | 'external';
 export type CatalogTab = 'home' | 'tv' | 'movies' | 'new' | 'mylist';
+
+declare global {
+  const __APP_VERSION__: string;
+}
 
 export interface MovieSummary {
   id: string;
@@ -50,9 +55,32 @@ export interface SeasonSummary {
   episodeCount: number;
 }
 
+export interface SeasonEpisode {
+  episodeNumber: number;
+  name: string;
+  overview: string;
+  runtimeMinutes: number | null;
+  stillUrl: string | null;
+  airDate: string | null;
+  rating: number | null;
+}
+
+export interface SeasonDetail {
+  seasonNumber: number;
+  name: string;
+  overview: string;
+  episodes: SeasonEpisode[];
+}
+
+export interface CrewMember {
+  name: string;
+  role: string;
+}
+
 export interface MovieDetail extends MovieSummary {
   contentRating?: string | null;
   cast?: string[];
+  crew?: CrewMember[];
   youtubeKey?: string | null;
   numberOfSeasons?: number | null;
   seasons?: SeasonSummary[];

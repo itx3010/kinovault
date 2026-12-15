@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   EyeOff,
+  Film,
   Loader2,
   Maximize,
   Minimize,
@@ -18,12 +19,14 @@ import {
   Server,
   ShieldCheck,
   ShieldOff,
+  SkipForward,
   Sparkles,
   Subtitles,
   Upload
 } from 'lucide-react';
 import { activeCueText, formatClock, parseCaptions } from '../captions';
 import type { CaptionCue } from '../captions';
+import { enterImmersiveFullscreen, exitImmersiveFullscreen, isFullscreenActive } from '../capacitor';
 import type { ResolvedServerEntry } from '../types';
 import { useFilterStatus, useLiveAutoBlur } from './useLiveAutoBlur';
 
@@ -51,6 +54,9 @@ export interface ServerOptionItem {
 interface NetflixIframeFrameProps {
   title: string;
   episodeLabel?: string | null;
+  nextEpisodeLabel?: string | null;
+  trailerKey?: string | null;
+  trailerMode?: boolean;
   saved: boolean;
   lightsOut: boolean;
   loading: boolean;
@@ -69,11 +75,16 @@ interface NetflixIframeFrameProps {
   onTogglePopupShield: () => void;
   onToggleSave: () => void;
   onToggleLightsOut: () => void;
+  onToggleTrailer?: () => void;
+  onNextEpisode?: () => void;
 }
 
 export function NetflixIframeFrame({
   title,
   episodeLabel,
+  nextEpisodeLabel,
+  trailerKey,
+  trailerMode = false,
   saved,
   lightsOut,
   loading,
@@ -91,7 +102,9 @@ export function NetflixIframeFrame({
   onRetryPlayer,
   onTogglePopupShield,
   onToggleSave,
-  onToggleLightsOut
+  onToggleLightsOut,
+  onToggleTrailer,
+  onNextEpisode
 }: NetflixIframeFrameProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -117,7 +130,7 @@ export function NetflixIframeFrame({
   const isElectron = Boolean(bridge);
 
   const liveFlagged = useLiveAutoBlur({
-    active: isElectron && autoBlur && !loading && !error && Boolean(activeServer),
+    active: isElectron && autoBlur && !trailerMode && !loading && !error && Boolean(activeServer),
     getTarget: () => stageRef.current,
     onError: (message) => {
       setAutoBlur(false);
@@ -125,7 +138,23 @@ export function NetflixIframeFrame({
     }
   });
 
-  const showBlur = blurred || liveFlagged;
+  const showBlur = !trailerMode && (blurred || liveFlagged);
+
+  const cleanIndicator = useMemo(() => {
+    if (!status.available) {
+      return {
+        state: 'missing' as const,
+        label: status.state === 'error' ? 'Error' : 'Missing'
+      };
+    }
+    if (liveFlagged) {
+      return { state: 'blurred' as const, label: 'Blurred' };
+    }
+    if (autoBlur) {
+      return { state: 'scanning' as const, label: 'Scanning' };
+    }
+    return { state: 'ready' as const, label: 'Ready' };
+  }, [status.available, status.state, liveFlagged, autoBlur]);
 
   useEffect(() => {
     if (!bridge?.setMuted) return;
@@ -136,9 +165,16 @@ export function NetflixIframeFrame({
   }, [bridge, showBlur]);
 
   useEffect(() => {
-    const onFullscreenChange = () => setFullscreen(document.fullscreenElement === containerRef.current);
+    const onFullscreenChange = () => setFullscreen(isFullscreenActive(containerRef.current));
     document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+      if (isFullscreenActive(containerRef.current)) {
+        exitImmersiveFullscreen().catch(() => undefined);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -180,8 +216,11 @@ export function NetflixIframeFrame({
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
-    else el.requestFullscreen?.().catch(() => undefined);
+    if (isFullscreenActive()) {
+      exitImmersiveFullscreen().catch(() => undefined);
+    } else {
+      enterImmersiveFullscreen(el).catch(() => undefined);
+    }
   }, []);
 
   useEffect(() => {
@@ -190,7 +229,7 @@ export function NetflixIframeFrame({
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       const key = e.key.toLowerCase();
       if (e.key === 'Escape') {
-        if (document.fullscreenElement) return;
+        if (isFullscreenActive()) return;
         e.preventDefault();
         if (menu) setMenu(null);
         else onClose();
@@ -206,6 +245,9 @@ export function NetflixIframeFrame({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [menu, onClose, toggleFullscreen]);
 
+  const allServers = useMemo(() => [...primaryServers, ...backupServers], [primaryServers, backupServers]);
+  const nextServerEntry = serverCount > 1 ? allServers[(activeServerIndex + 1) % serverCount]?.entry : null;
+
   const handleSelectServer = (item: ServerOptionItem) => {
     onSelectServer(item.key);
     setMenu(null);
@@ -217,7 +259,8 @@ export function NetflixIframeFrame({
     onCycleSource();
     setMenu(null);
     const nextIndex = (activeServerIndex + 1) % serverCount;
-    showToast(`Switched server (${nextIndex + 1}/${serverCount})`);
+    const nextName = allServers[nextIndex]?.entry.name;
+    showToast(nextName ? `Switched to ${nextName}` : `Switched server (${nextIndex + 1}/${serverCount})`);
   };
 
   const handleToggleShield = () => {
@@ -247,7 +290,7 @@ export function NetflixIframeFrame({
     () => captionTracks.find((track) => track.id === activeCaptionId)?.cues || [],
     [captionTracks, activeCaptionId]
   );
-  const captionText = activeCaptionId ? activeCueText(activeCues, captionTime) : '';
+  const captionText = !trailerMode && activeCaptionId ? activeCueText(activeCues, captionTime) : '';
   const captionScale = CAPTION_SIZES.find((s) => s.id === captionSize)?.scale || 1;
   const shieldTooltip = effectiveSandbox
     ? 'Popup Shield (Embed Sandbox): ON — blocks popup windows and redirects. Turn OFF if a server refuses to play.'
@@ -272,275 +315,330 @@ export function NetflixIframeFrame({
             <span className="nfp-title-name" title={title}>
               {title}
             </span>
-            {episodeLabel ? <span className="nfi-ep-badge tabular">{episodeLabel}</span> : null}
+            {trailerMode ? (
+              <span className="nfi-ep-badge trailer">Trailer</span>
+            ) : episodeLabel ? (
+              <span className="nfi-ep-badge tabular">{episodeLabel}</span>
+            ) : null}
           </div>
         </div>
 
         <div className="nfi-actions">
-          <div className="nfp-menu-anchor">
+          {trailerKey && onToggleTrailer ? (
             <button
               type="button"
-              className={`nfi-control-pill nfi-server-btn${menu === 'servers' ? ' open' : ''}`}
-              onClick={() => setMenu((m) => (m === 'servers' ? null : 'servers'))}
-              disabled={serverCount === 0}
-              aria-haspopup="menu"
-              aria-expanded={menu === 'servers'}
-              aria-label={`Select streaming server. Current: ${activeServer?.name || 'None'}`}
-              title="Choose streaming server"
+              className={`nfi-control-pill nfi-trailer-btn${trailerMode ? ' active' : ''}`}
+              onClick={onToggleTrailer}
+              aria-pressed={trailerMode}
+              title={trailerMode ? 'Return to streaming player' : 'Watch official trailer'}
             >
-              <Server size={14} />
-              <span className="nfi-server-name">{activeServer?.name || 'Servers'}</span>
-              <ChevronDown size={13} className="nfi-chevron" />
+              {trailerMode ? <Play size={14} fill="currentColor" /> : <Film size={14} />}
+              <span>{trailerMode ? 'Back to Stream' : 'Trailer'}</span>
             </button>
-
-            {menu === 'servers' ? (
-              <div className="nfp-menu nfi-menu nfi-server-menu" role="menu" aria-label="Streaming servers">
-                {primaryServers.length > 0 ? (
-                  <>
-                    <div className="nfp-menu-label">Primary servers</div>
-                    {primaryServers.map((item) => {
-                      const active = item.key === selectedServerKey;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className="nfp-menu-item"
-                          onClick={() => handleSelectServer(item)}
-                        >
-                          <span>{item.entry.name}</span>
-                          {active ? <Check size={15} /> : null}
-                        </button>
-                      );
-                    })}
-                  </>
-                ) : null}
-
-                {backupServers.length > 0 ? (
-                  <>
-                    <div className="nfp-menu-label">Backup servers</div>
-                    {backupServers.map((item) => {
-                      const active = item.key === selectedServerKey;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={active}
-                          className="nfp-menu-item"
-                          onClick={() => handleSelectServer(item)}
-                        >
-                          <span>{item.entry.name}</span>
-                          {active ? <Check size={15} /> : null}
-                        </button>
-                      );
-                    })}
-                  </>
-                ) : null}
-
-                {serverCount > 1 ? (
-                  <button type="button" className="nfp-menu-item load" onClick={handleCycleSource}>
-                    <span>Try next server</span>
-                    <RefreshCw size={14} />
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          <button
-            type="button"
-            className={`nfi-control-pill nfi-shield-btn ${effectiveSandbox ? 'on' : 'off'}`}
-            onClick={handleToggleShield}
-            aria-pressed={effectiveSandbox}
-            aria-label={`Popup Shield Embed Sandbox: ${effectiveSandbox ? 'On' : 'Off'}`}
-            title={shieldTooltip}
-          >
-            {effectiveSandbox ? <ShieldCheck size={15} /> : <ShieldOff size={15} />}
-            <span className="nfi-shield-label">Embed Sandbox</span>
-            <span className="nfi-shield-state">{effectiveSandbox ? 'ON' : 'OFF'}</span>
-          </button>
-
-          {isElectron ? (
-            <div className="nfp-menu-anchor">
-              <button
-                type="button"
-                className={`nfi-control-pill nfi-clean-btn${autoBlur ? ' active' : ''}`}
-                onClick={() => setMenu((m) => (m === 'clean' ? null : 'clean'))}
-                aria-haspopup="menu"
-                aria-expanded={menu === 'clean'}
-                aria-label="Clean Mode scanner"
-                title="Clean Mode (Desktop)"
-              >
-                <Sparkles size={14} />
-                <span className="nfi-clean-label">Clean Mode</span>
-              </button>
-              {menu === 'clean' ? (
-                <div className="nfp-menu nfp-filter-menu nfi-menu" role="menu" aria-label="Clean Mode scanner">
-                  <div className="nfp-menu-label">Clean Mode scanner</div>
-                  <div className={`nfp-filter-status ${status.state}`}>{status.message}</div>
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={autoBlur}
-                    className="nfp-menu-item"
-                    disabled={!status.available}
-                    onClick={() => setAutoBlur((v) => !v)}
-                  >
-                    <span>
-                      Live Auto-Blur
-                      <small>Scans the player box every 0.4s</small>
-                    </span>
-                    {autoBlur ? <Check size={16} /> : null}
-                  </button>
-                </div>
-              ) : null}
-            </div>
           ) : null}
 
-          <button
-            type="button"
-            className={`nfi-icon${blurred ? ' active' : ''}`}
-            onClick={() => setBlurred((v) => !v)}
-            aria-pressed={blurred}
-            aria-label={blurred ? 'Reveal blurred scene (H)' : 'Blur scene (H)'}
-            title={blurred ? 'Reveal scene (H)' : 'Blur scene (H)'}
-          >
-            <EyeOff size={18} />
-          </button>
-
-          <div className="nfp-menu-anchor">
-            <button
-              type="button"
-              className={`nfi-icon${activeCaptionId ? ' active' : ''}`}
-              onClick={() => setMenu((m) => (m === 'subtitles' ? null : 'subtitles'))}
-              aria-haspopup="menu"
-              aria-expanded={menu === 'subtitles'}
-              aria-label="Custom subtitles"
-              title="Subtitles (.srt / .vtt)"
-            >
-              <Subtitles size={18} />
-            </button>
-            {menu === 'subtitles' ? (
-              <div className="nfp-menu nfi-menu" role="menu" aria-label="Custom subtitles">
-                <div className="nfp-menu-label">Custom subtitles</div>
+          {!trailerMode ? (
+            <>
+              <div className="nfp-menu-anchor">
                 <button
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={activeCaptionId === null}
-                  className="nfp-menu-item"
-                  onClick={() => {
-                    setActiveCaptionId(null);
-                    setCaptionRunning(false);
-                  }}
+                  className={`nfi-control-pill nfi-server-btn${menu === 'servers' ? ' open' : ''}`}
+                  onClick={() => setMenu((m) => (m === 'servers' ? null : 'servers'))}
+                  disabled={serverCount === 0}
+                  aria-haspopup="menu"
+                  aria-expanded={menu === 'servers'}
+                  aria-label={`Select streaming server. Current: ${activeServer?.name || 'None'}`}
+                  title="Choose streaming server"
                 >
-                  <span>Off</span>
-                  {activeCaptionId === null ? <Check size={16} /> : null}
+                  <Server size={14} />
+                  <span className="nfi-server-name">{activeServer?.name || 'Servers'}</span>
+                  <ChevronDown size={13} className="nfi-chevron" />
                 </button>
-                {captionTracks.map((track) => (
-                  <button
-                    key={track.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={activeCaptionId === track.id}
-                    className="nfp-menu-item"
-                    onClick={() => {
-                      setActiveCaptionId(track.id);
-                      setCaptionRunning(true);
-                    }}
-                  >
-                    <span>{track.label}</span>
-                    {activeCaptionId === track.id ? <Check size={16} /> : null}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="nfp-menu-item load"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <span>Load .srt / .vtt file</span>
-                  <Upload size={16} />
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".srt,.vtt,text/vtt"
-                  hidden
-                  onChange={handleLocalCaptionFile}
-                />
-                {captionStatus ? <div className="nfp-menu-status">{captionStatus}</div> : null}
 
-                {activeCaptionId ? (
-                  <>
-                    <div className="nfp-menu-label nfp-range-row">
-                      <span>Sync clock</span>
-                      <span className="tabular">{formatClock(captionTime)}</span>
-                    </div>
-                    <div className="nfi-sync-row">
-                      <button
-                        type="button"
-                        onClick={() => setCaptionRunning((r) => !r)}
-                        aria-label={captionRunning ? 'Pause subtitle clock' : 'Start subtitle clock'}
-                        title={captionRunning ? 'Pause subtitle clock' : 'Start subtitle clock'}
-                      >
-                        {captionRunning ? <Pause size={14} /> : <Play size={14} />}
+                {menu === 'servers' ? (
+                  <div className="nfp-menu nfi-menu nfi-server-menu" role="menu" aria-label="Streaming servers">
+                    {primaryServers.length > 0 ? (
+                      <>
+                        <div className="nfp-menu-label">Primary servers</div>
+                        {primaryServers.map((item) => {
+                          const active = item.key === selectedServerKey;
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              className="nfp-menu-item"
+                              onClick={() => handleSelectServer(item)}
+                            >
+                              <span>{item.entry.name}</span>
+                              {active ? <Check size={15} /> : null}
+                            </button>
+                          );
+                        })}
+                      </>
+                    ) : null}
+
+                    {backupServers.length > 0 ? (
+                      <>
+                        <div className="nfp-menu-label">Backup servers</div>
+                        {backupServers.map((item) => {
+                          const active = item.key === selectedServerKey;
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              className="nfp-menu-item"
+                              onClick={() => handleSelectServer(item)}
+                            >
+                              <span>{item.entry.name}</span>
+                              {active ? <Check size={15} /> : null}
+                            </button>
+                          );
+                        })}
+                      </>
+                    ) : null}
+
+                    {serverCount > 1 ? (
+                      <button type="button" className="nfp-menu-item load" onClick={handleCycleSource}>
+                        <span>Try another server</span>
+                        <RefreshCw size={14} />
                       </button>
-                      <button type="button" onClick={() => shiftCaptionTime(-5)}>
-                        -5s
-                      </button>
-                      <button type="button" onClick={() => shiftCaptionTime(-1)}>
-                        -1s
-                      </button>
-                      <button type="button" onClick={() => shiftCaptionTime(1)}>
-                        +1s
-                      </button>
-                      <button type="button" onClick={() => shiftCaptionTime(5)}>
-                        +5s
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCaptionTime(0)}
-                        aria-label="Reset subtitle clock"
-                        title="Reset to 0:00"
-                      >
-                        <RotateCcw size={13} />
-                      </button>
-                    </div>
-                  </>
+                    ) : null}
+                  </div>
                 ) : null}
-
-                <div className="nfp-menu-label">Text size</div>
-                <div className="nfp-segmented" role="radiogroup" aria-label="Subtitle text size">
-                  {CAPTION_SIZES.map((size) => (
-                    <button
-                      key={size.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={captionSize === size.id}
-                      onClick={() => setCaptionSize(size.id)}
-                    >
-                      {size.label}
-                    </button>
-                  ))}
-                </div>
-                <label className="nfp-menu-label nfp-range-row">
-                  <span>Background</span>
-                  <span className="tabular">{Math.round(captionBgOpacity * 100)}%</span>
-                </label>
-                <input
-                  type="range"
-                  className="nfp-menu-range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={captionBgOpacity}
-                  onChange={(e) => setCaptionBgOpacity(Number(e.target.value))}
-                  aria-label="Subtitle background opacity"
-                />
               </div>
-            ) : null}
-          </div>
+
+              {serverCount > 1 ? (
+                <button
+                  type="button"
+                  className="nfi-control-pill nfi-next-server-btn"
+                  onClick={handleCycleSource}
+                  title={nextServerEntry ? `Switch to ${nextServerEntry.name}` : 'Try another server'}
+                  aria-label={nextServerEntry ? `Try another server (${nextServerEntry.name})` : 'Try another server'}
+                >
+                  <RefreshCw size={13} />
+                  <span className="nfi-try-label">Try another server</span>
+                </button>
+              ) : null}
+
+              {nextEpisodeLabel && onNextEpisode ? (
+                <button
+                  type="button"
+                  className="nfi-control-pill nfi-next-ep-btn"
+                  onClick={onNextEpisode}
+                  aria-label={`Play next episode ${nextEpisodeLabel}`}
+                  title={`Next episode (${nextEpisodeLabel})`}
+                >
+                  <SkipForward size={14} />
+                  <span className="tabular">Next {nextEpisodeLabel}</span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                className={`nfi-control-pill nfi-shield-btn ${effectiveSandbox ? 'on' : 'off'}`}
+                onClick={handleToggleShield}
+                aria-pressed={effectiveSandbox}
+                aria-label={`Popup Shield Embed Sandbox: ${effectiveSandbox ? 'On' : 'Off'}`}
+                title={shieldTooltip}
+              >
+                {effectiveSandbox ? <ShieldCheck size={15} /> : <ShieldOff size={15} />}
+                <span className="nfi-shield-label">Embed Sandbox</span>
+                <span className="nfi-shield-state">{effectiveSandbox ? 'ON' : 'OFF'}</span>
+              </button>
+
+              {isElectron ? (
+                <div className="nfp-menu-anchor">
+                  <button
+                    type="button"
+                    className={`nfi-control-pill nfi-clean-btn${autoBlur ? ' active' : ''}`}
+                    onClick={() => setMenu((m) => (m === 'clean' ? null : 'clean'))}
+                    aria-haspopup="menu"
+                    aria-expanded={menu === 'clean'}
+                    aria-label={`Clean Mode scanner: ${cleanIndicator.label}`}
+                    title={`Clean Mode (${cleanIndicator.label})`}
+                  >
+                    <span className={`nfi-clean-dot ${cleanIndicator.state}`} aria-hidden="true" />
+                    <Sparkles size={14} />
+                    <span className="nfi-clean-label">Clean Mode</span>
+                    <span className="nfi-clean-state">{cleanIndicator.label}</span>
+                  </button>
+                  {menu === 'clean' ? (
+                    <div className="nfp-menu nfp-filter-menu nfi-menu" role="menu" aria-label="Clean Mode scanner">
+                      <div className="nfp-menu-label">
+                        <span>Clean Mode scanner</span>
+                        <span className={`nfi-clean-pill-badge ${cleanIndicator.state}`}>
+                          <span className={`nfi-clean-dot ${cleanIndicator.state}`} aria-hidden="true" />
+                          {cleanIndicator.label}
+                        </span>
+                      </div>
+                      <div className={`nfp-filter-status ${status.state}`}>{status.message}</div>
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={autoBlur}
+                        className="nfp-menu-item"
+                        disabled={!status.available}
+                        onClick={() => setAutoBlur((v) => !v)}
+                      >
+                        <span>
+                          Live Auto-Blur
+                          <small>Scans the player box every 0.4s</small>
+                        </span>
+                        {autoBlur ? <Check size={16} /> : null}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <button
+                type="button"
+                className={`nfi-icon${blurred ? ' active' : ''}`}
+                onClick={() => setBlurred((v) => !v)}
+                aria-pressed={blurred}
+                aria-label={blurred ? 'Reveal blurred scene (H)' : 'Blur scene (H)'}
+                title={blurred ? 'Reveal scene (H)' : 'Blur scene (H)'}
+              >
+                <EyeOff size={18} />
+              </button>
+
+              <div className="nfp-menu-anchor">
+                <button
+                  type="button"
+                  className={`nfi-icon${activeCaptionId ? ' active' : ''}`}
+                  onClick={() => setMenu((m) => (m === 'subtitles' ? null : 'subtitles'))}
+                  aria-haspopup="menu"
+                  aria-expanded={menu === 'subtitles'}
+                  aria-label="Custom subtitles"
+                  title="Subtitles (.srt / .vtt)"
+                >
+                  <Subtitles size={18} />
+                </button>
+                {menu === 'subtitles' ? (
+                  <div className="nfp-menu nfi-menu" role="menu" aria-label="Custom subtitles">
+                    <div className="nfp-menu-label">Custom subtitles</div>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={activeCaptionId === null}
+                      className="nfp-menu-item"
+                      onClick={() => {
+                        setActiveCaptionId(null);
+                        setCaptionRunning(false);
+                      }}
+                    >
+                      <span>Off</span>
+                      {activeCaptionId === null ? <Check size={16} /> : null}
+                    </button>
+                    {captionTracks.map((track) => (
+                      <button
+                        key={track.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={activeCaptionId === track.id}
+                        className="nfp-menu-item"
+                        onClick={() => {
+                          setActiveCaptionId(track.id);
+                          setCaptionRunning(true);
+                        }}
+                      >
+                        <span>{track.label}</span>
+                        {activeCaptionId === track.id ? <Check size={16} /> : null}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="nfp-menu-item load"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <span>Load .srt / .vtt file</span>
+                      <Upload size={16} />
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".srt,.vtt,text/vtt"
+                      hidden
+                      onChange={handleLocalCaptionFile}
+                    />
+                    {captionStatus ? <div className="nfp-menu-status">{captionStatus}</div> : null}
+
+                    {activeCaptionId ? (
+                      <>
+                        <div className="nfp-menu-label nfp-range-row">
+                          <span>Sync clock</span>
+                          <span className="tabular">{formatClock(captionTime)}</span>
+                        </div>
+                        <div className="nfi-sync-row">
+                          <button
+                            type="button"
+                            onClick={() => setCaptionRunning((r) => !r)}
+                            aria-label={captionRunning ? 'Pause subtitle clock' : 'Start subtitle clock'}
+                            title={captionRunning ? 'Pause subtitle clock' : 'Start subtitle clock'}
+                          >
+                            {captionRunning ? <Pause size={14} /> : <Play size={14} />}
+                          </button>
+                          <button type="button" onClick={() => shiftCaptionTime(-5)}>
+                            -5s
+                          </button>
+                          <button type="button" onClick={() => shiftCaptionTime(-1)}>
+                            -1s
+                          </button>
+                          <button type="button" onClick={() => shiftCaptionTime(1)}>
+                            +1s
+                          </button>
+                          <button type="button" onClick={() => shiftCaptionTime(5)}>
+                            +5s
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCaptionTime(0)}
+                            aria-label="Reset subtitle clock"
+                            title="Reset to 0:00"
+                          >
+                            <RotateCcw size={13} />
+                          </button>
+                        </div>
+                      </>
+                    ) : null}
+
+                    <div className="nfp-menu-label">Text size</div>
+                    <div className="nfp-segmented" role="radiogroup" aria-label="Subtitle text size">
+                      {CAPTION_SIZES.map((size) => (
+                        <button
+                          key={size.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={captionSize === size.id}
+                          onClick={() => setCaptionSize(size.id)}
+                        >
+                          {size.label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="nfp-menu-label nfp-range-row">
+                      <span>Background</span>
+                      <span className="tabular">{Math.round(captionBgOpacity * 100)}%</span>
+                    </label>
+                    <input
+                      type="range"
+                      className="nfp-menu-range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={captionBgOpacity}
+                      onChange={(e) => setCaptionBgOpacity(Number(e.target.value))}
+                      aria-label="Subtitle background opacity"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : null}
 
           <button
             type="button"
@@ -577,7 +675,19 @@ export function NetflixIframeFrame({
       </div>
 
       <div ref={stageRef} className="nfi-stage">
-        {loading ? (
+        {trailerMode && trailerKey ? (
+          <iframe
+            key={`trailer:${trailerKey}`}
+            className="player-iframe"
+            src={`https://www.youtube.com/embed/${encodeURIComponent(trailerKey)}?autoplay=1&rel=0`}
+            title={`${title} official trailer`}
+            width="100%"
+            height="100%"
+            frameBorder="0"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+          />
+        ) : loading ? (
           <div className="player-placeholder">
             <Loader2 size={28} className="spin" />
             <div>Starting playback...</div>
@@ -586,12 +696,20 @@ export function NetflixIframeFrame({
           <div className="player-placeholder" role="alert">
             <AlertCircle size={28} />
             <div>{error}</div>
-            {onRetryPlayer ? (
-              <button type="button" className="nf-ghost-btn" onClick={onRetryPlayer}>
-                <RefreshCw size={14} />
-                Retry servers
-              </button>
-            ) : null}
+            <div className="player-placeholder-actions">
+              {onRetryPlayer ? (
+                <button type="button" className="nf-ghost-btn" onClick={onRetryPlayer}>
+                  <RefreshCw size={14} />
+                  Retry servers
+                </button>
+              ) : null}
+              {serverCount > 1 ? (
+                <button type="button" className="nf-play-btn btn-compact" onClick={handleCycleSource}>
+                  <Server size={14} />
+                  Try another server
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : activeServer ? (
           <iframe

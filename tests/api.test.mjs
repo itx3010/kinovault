@@ -168,7 +168,7 @@ describe('KinoVault live API verification', () => {
     assert.ok(trending.movies.length >= 5);
     assert.ok(trending.movies.every((m) => m.mediaType === 'movie' || m.mediaType === 'tv'));
     const withPoster = trending.movies.find((m) => m.posterUrl);
-    assert.ok(withPoster?.posterUrl.startsWith('https://image.tmdb.org/t/p/w500'));
+    assert.ok(withPoster?.posterUrl.startsWith('https://image.tmdb.org/t/p/w342'));
 
     const discoverTvRes = await fetch(`${baseUrl}/api/tmdb/discover?type=tv`);
     assert.equal(discoverTvRes.status, 200);
@@ -187,6 +187,22 @@ describe('KinoVault live API verification', () => {
     const tvDetail = await tvDetailRes.json();
     assert.equal(tvDetail.mediaType, 'tv');
     assert.ok(tvDetail.numberOfSeasons >= 5);
+    assert.ok(Array.isArray(tvDetail.crew));
+
+    const seasonRes = await fetch(`${baseUrl}/api/tmdb/tv/1396/season/1`);
+    assert.equal(seasonRes.status, 200);
+    const seasonData = await seasonRes.json();
+    assert.equal(seasonData.seasonNumber, 1);
+    assert.ok(Array.isArray(seasonData.episodes) && seasonData.episodes.length >= 5);
+    assert.equal(seasonData.episodes[0].episodeNumber, 1);
+    assert.ok(seasonData.episodes[0].name.length > 0);
+    const withStill = seasonData.episodes.find((ep) => ep.stillUrl);
+    if (withStill) {
+      assert.ok(withStill.stillUrl.startsWith('https://image.tmdb.org/t/p/w300'));
+    }
+
+    const badSeasonIdRes = await fetch(`${baseUrl}/api/tmdb/tv/not-a-number/season/1`);
+    assert.equal(badSeasonIdRes.status, 400);
 
     const top10MoviesRes = await fetch(`${baseUrl}/api/tmdb/top10?type=movie&range=week`);
     assert.equal(top10MoviesRes.status, 200);

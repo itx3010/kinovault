@@ -35,26 +35,49 @@ export class TtlCache {
   }
 }
 
-export async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      ...options,
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'KinoVault/1.1',
-        Accept: 'application/json',
-        ...(options.headers || {})
+function isRetryableStatus(status) {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000, maxRetries = 2) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'KinoVault/1.1',
+          Accept: 'application/json',
+          ...(options.headers || {})
+        }
+      });
+      if (!res.ok) {
+        const err = new Error(`Upstream request failed with status ${res.status}`);
+        err.status = res.status;
+        if (attempt < maxRetries && isRetryableStatus(res.status)) {
+          lastError = err;
+          await sleep(350 * 2 ** attempt);
+          continue;
+        }
+        throw err;
       }
-    });
-    if (!res.ok) {
-      const err = new Error(`Upstream request failed with status ${res.status}`);
-      err.status = res.status;
-      throw err;
+      return await res.json();
+    } catch (err) {
+      lastError = err;
+      const status = err && typeof err.status === 'number' ? err.status : 0;
+      const shouldRetry = attempt < maxRetries && (status === 0 || isRetryableStatus(status));
+      if (!shouldRetry) throw err;
+      await sleep(350 * 2 ** attempt);
+    } finally {
+      clearTimeout(timer);
     }
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastError || new Error('Upstream request failed');
 }

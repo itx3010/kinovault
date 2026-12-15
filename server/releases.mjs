@@ -179,7 +179,7 @@ export async function findByImdbId(rawImdbId, overrideKey = '') {
       title: movieHit.title || movieHit.original_title || imdbId,
       year: movieHit.release_date ? Number(movieHit.release_date.slice(0, 4)) : null,
       overview: movieHit.overview || 'No synopsis available.',
-      posterUrl: movieHit.poster_path ? `https://image.tmdb.org/t/p/w500${movieHit.poster_path}` : null,
+      posterUrl: movieHit.poster_path ? `https://image.tmdb.org/t/p/w342${movieHit.poster_path}` : null,
       rating: movieHit.vote_average ? Number(movieHit.vote_average.toFixed(1)) : null,
       playerBaseUrl: getPlayerBaseUrl()
     };
@@ -192,7 +192,7 @@ export async function findByImdbId(rawImdbId, overrideKey = '') {
     title: tvHit.name || tvHit.original_name || imdbId,
     year: tvHit.first_air_date ? Number(tvHit.first_air_date.slice(0, 4)) : null,
     overview: tvHit.overview || 'No synopsis available.',
-    posterUrl: tvHit.poster_path ? `https://image.tmdb.org/t/p/w500${tvHit.poster_path}` : null,
+    posterUrl: tvHit.poster_path ? `https://image.tmdb.org/t/p/w342${tvHit.poster_path}` : null,
     rating: tvHit.vote_average ? Number(tvHit.vote_average.toFixed(1)) : null,
     playerBaseUrl: getPlayerBaseUrl()
   };
@@ -307,7 +307,7 @@ function normalizeTmdbItem(item, explicitType, genreMaps, options = {}) {
     director: mediaType === 'tv' ? 'TMDB Series' : 'TMDB Feature',
     genres: genres.length ? genres.slice(0, 3) : [mediaType === 'tv' ? 'TV Series' : 'Movie'],
     summary: item.overview || 'No synopsis available.',
-    posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null,
+    posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w342${item.poster_path}` : null,
     backdropUrl: item.backdrop_path ? `https://image.tmdb.org/t/p/w1280${item.backdrop_path}` : null,
     rating: score,
     tmdbScore: score,
@@ -462,6 +462,7 @@ export async function discoverTmdbCatalog({ type = 'movie', genre = '', sort = '
       language: 'en-US',
       sort_by: safeSort,
       with_genres: cleanGenre || undefined,
+      'vote_count.gte': safeSort === 'vote_average.desc' ? 200 : undefined,
       include_adult: false,
       page: safePage
     })
@@ -532,7 +533,7 @@ export async function getTmdbItemDetail(type, id) {
     getTmdbGenreMaps(),
     fetchTmdb(`/${cleanType}/${encodeURIComponent(id)}`, {
       language: 'en-US',
-      append_to_response: 'credits,videos,similar'
+      append_to_response: 'credits,videos,similar,recommendations'
     })
   ]);
 
@@ -540,7 +541,25 @@ export async function getTmdbItemDetail(type, id) {
     cleanType === 'tv'
       ? (data.created_by || []).map((c) => c.name).filter(Boolean).slice(0, 2).join(', ') || 'TMDB Series'
       : (data.credits?.crew || []).find((c) => c.job === 'Director')?.name || 'TMDB Feature';
-  const cast = (data.credits?.cast || []).slice(0, 8).map((c) => c.name);
+  const cast = (data.credits?.cast || []).slice(0, 12).map((c) => c.name);
+  const keyJobs = new Set(['Director', 'Writer', 'Screenplay', 'Story', 'Producer', 'Executive Producer']);
+  const seenCrew = new Set();
+  const crew = [];
+  if (cleanType === 'tv') {
+    for (const c of data.created_by || []) {
+      if (!c?.name || seenCrew.has(`Creator:${c.name}`)) continue;
+      seenCrew.add(`Creator:${c.name}`);
+      crew.push({ name: c.name, role: 'Creator' });
+    }
+  }
+  for (const c of data.credits?.crew || []) {
+    if (!c?.name || !c?.job || !keyJobs.has(c.job)) continue;
+    const key = `${c.job}:${c.name}`;
+    if (seenCrew.has(key)) continue;
+    seenCrew.add(key);
+    crew.push({ name: c.name, role: c.job });
+    if (crew.length >= 6) break;
+  }
   const ytTrailer = (data.videos?.results || []).find(
     (v) => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser')
   );
@@ -554,17 +573,73 @@ export async function getTmdbItemDetail(type, id) {
         }))
     : [];
 
+  const relatedRaw = [...(data.recommendations?.results || []), ...(data.similar?.results || [])];
+  const seenRelated = new Set();
+  const related = [];
+  for (const item of relatedRaw) {
+    if (!item?.id || seenRelated.has(item.id)) continue;
+    seenRelated.add(item.id);
+    const norm = normalizeTmdbItem(item, cleanType, genreMaps);
+    if (!isValidTmdbMovie(norm)) continue;
+    related.push(norm);
+    if (related.length >= 12) break;
+  }
+
   return cache.set(cacheKey, {
     ...normalizeTmdbItem(data, cleanType, genreMaps),
     director,
     cast,
+    crew,
     youtubeKey: ytTrailer?.key || null,
     numberOfSeasons: data.number_of_seasons || seasons.length || null,
     seasons,
     streams: [],
     subtitles: [],
-    related: (data.similar?.results || []).slice(0, 8).map((item) => normalizeTmdbItem(item, cleanType, genreMaps))
+    related
   });
+}
+
+export async function getTmdbSeasonDetail(id, seasonNumber) {
+  requireTmdbKey();
+  if (!/^\d{1,12}$/.test(String(id || ''))) {
+    const err = new Error('Invalid TMDB TV ID');
+    err.status = 400;
+    throw err;
+  }
+  const safeSeason = Math.max(1, Math.min(99, Math.floor(Number(seasonNumber)) || 1));
+  const cacheKey = `tmdb:tv:${id}:season:${safeSeason}`;
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+
+  const data = await fetchTmdb(`/tv/${encodeURIComponent(id)}/season/${safeSeason}`, {
+    language: 'en-US'
+  });
+
+  const episodes = Array.isArray(data.episodes)
+    ? data.episodes.map((ep) => ({
+        episodeNumber: Number(ep.episode_number) || 1,
+        name: ep.name || `Episode ${ep.episode_number || 1}`,
+        overview: ep.overview || '',
+        runtimeMinutes: typeof ep.runtime === 'number' && ep.runtime > 0 ? ep.runtime : null,
+        stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w300${ep.still_path}` : null,
+        airDate: ep.air_date || null,
+        rating:
+          typeof ep.vote_average === 'number' && ep.vote_average > 0
+            ? Number(ep.vote_average.toFixed(1))
+            : null
+      }))
+    : [];
+
+  return cache.set(
+    cacheKey,
+    {
+      seasonNumber: Number(data.season_number) || safeSeason,
+      name: data.name || `Season ${safeSeason}`,
+      overview: data.overview || '',
+      episodes
+    },
+    15 * 60 * 1000
+  );
 }
 
 function normalizeTmdbMovie(m, genreLookup = new Map()) {
@@ -582,7 +657,7 @@ function normalizeTmdbMovie(m, genreLookup = new Map()) {
     director: 'TMDB Catalog',
     genres: genres.length ? genres.slice(0, 3) : ['Feature Film'],
     summary: m.overview || 'No synopsis available.',
-    posterUrl: m.poster_path ? `https://image.tmdb.org/t/p/w500${m.poster_path}` : null,
+    posterUrl: m.poster_path ? `https://image.tmdb.org/t/p/w342${m.poster_path}` : null,
     backdropUrl: m.backdrop_path ? `https://image.tmdb.org/t/p/w1280${m.backdrop_path}` : null,
     rating: m.vote_average ? Number((m.vote_average / 2).toFixed(1)) : null,
     tmdbScore: m.vote_average ? Number(m.vote_average.toFixed(1)) : null,

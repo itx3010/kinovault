@@ -1,5 +1,6 @@
 import bundledServers from '../public/servers.json';
 import type {
+  CrewMember,
   GenresResponse,
   ImdbResolveResult,
   MediaType,
@@ -9,6 +10,7 @@ import type {
   PlayerResolveResponse,
   ProviderStatus,
   ResolvedServerEntry,
+  SeasonDetail,
   TmdbFilterItem,
   Top10Range,
   Top10Response
@@ -77,10 +79,12 @@ const DEFAULT_SERVERS_CONFIG: RawServersConfig = {
 let tmdbGenreCache: { movie: Map<number, string>; tv: Map<number, string> } | null = null;
 let onTheAirTvCache: { ids: Set<number>; expiresAt: number } | null = null;
 const staticTop10Cache = new Map<string, { value: Top10Response; expiresAt: number }>();
+const staticSeasonCache = new Map<string, { value: SeasonDetail; expiresAt: number }>();
 const TOP10_TTL_MS = 15 * 60 * 1000;
 
 export function clearStaticTop10Cache(): void {
   staticTop10Cache.clear();
+  staticSeasonCache.clear();
   onTheAirTvCache = null;
 }
 
@@ -191,19 +195,77 @@ export function staticFetchGenres(): GenresResponse {
   };
 }
 
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(
-      (data as { status_message?: string; error?: string }).status_message ||
-        (data as { error?: string }).error ||
-        `Request failed (${res.status})`
-    ) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599);
+}
+
+function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(signal?.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 12000, maxRetries = 2): Promise<T> {
+  let lastError: unknown = null;
+  const callerSignal = init?.signal ?? undefined;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (callerSignal?.aborted) {
+      throw callerSignal.reason || new DOMException('Aborted', 'AbortError');
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const onCallerAbort = () => controller.abort();
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(
+          (data as { status_message?: string; error?: string }).status_message ||
+            (data as { error?: string }).error ||
+            `Request failed (${res.status})`
+        ) as Error & { status?: number };
+        err.status = res.status;
+        if (attempt < maxRetries && isRetryableStatus(res.status)) {
+          lastError = err;
+          await delayMs(350 * 2 ** attempt, callerSignal);
+          continue;
+        }
+        throw err;
+      }
+      return data as T;
+    } catch (err) {
+      if (callerSignal?.aborted) throw err;
+      lastError = err;
+      const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 0;
+      const shouldRetry = attempt < maxRetries && (status === 0 || isRetryableStatus(status));
+      if (!shouldRetry) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw new Error('Request timed out while contacting TMDB. Please retry.');
+        }
+        throw err;
+      }
+      await delayMs(350 * 2 ** attempt, callerSignal);
+    } finally {
+      window.clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
   }
-  return data as T;
+  throw lastError instanceof Error ? lastError : new Error('Request failed');
 }
 
 async function fetchTmdbDirect<T>(
@@ -276,6 +338,7 @@ interface TmdbRawItem {
   seasons?: { season_number: number; name?: string; episode_count?: number }[];
   number_of_seasons?: number;
   similar?: { results?: TmdbRawItem[] };
+  recommendations?: { results?: TmdbRawItem[] };
 }
 
 async function getStaticTmdbGenreMaps(signal?: AbortSignal) {
@@ -330,7 +393,7 @@ function normalizeTmdbItem(
     director: mediaType === 'tv' ? 'TMDB Series' : 'TMDB Feature',
     genres: genres.length ? genres.slice(0, 3) : [mediaType === 'tv' ? 'TV Series' : 'Movie'],
     summary: item.overview || 'No synopsis available.',
-    posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null,
+    posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w342${item.poster_path}` : null,
     backdropUrl: item.backdrop_path ? `https://image.tmdb.org/t/p/w1280${item.backdrop_path}` : null,
     rating: score,
     tmdbScore: score,
@@ -461,6 +524,7 @@ export async function staticFetchTmdbDiscover(
         language: 'en-US',
         sort_by: safeSort,
         with_genres: cleanGenre || undefined,
+        'vote_count.gte': safeSort === 'vote_average.desc' ? 200 : undefined,
         include_adult: false,
         page: safePage
       },
@@ -532,7 +596,7 @@ export async function staticFetchTmdbDetail(
     getStaticTmdbGenreMaps(signal),
     fetchTmdbDirect<TmdbRawItem>(
       `/${cleanType}/${encodeURIComponent(id)}`,
-      { language: 'en-US', append_to_response: 'credits,videos,similar' },
+      { language: 'en-US', append_to_response: 'credits,videos,similar,recommendations' },
       undefined,
       signal
     )
@@ -542,7 +606,25 @@ export async function staticFetchTmdbDetail(
     cleanType === 'tv'
       ? (data.created_by || []).map((c) => c.name).filter(Boolean).slice(0, 2).join(', ') || 'TMDB Series'
       : (data.credits?.crew || []).find((c) => c.job === 'Director')?.name || 'TMDB Feature';
-  const cast = (data.credits?.cast || []).slice(0, 8).map((c) => c.name);
+  const cast = (data.credits?.cast || []).slice(0, 12).map((c) => c.name);
+  const keyJobs = new Set(['Director', 'Writer', 'Screenplay', 'Story', 'Producer', 'Executive Producer']);
+  const seenCrew = new Set<string>();
+  const crew: CrewMember[] = [];
+  if (cleanType === 'tv') {
+    for (const c of data.created_by || []) {
+      if (!c?.name || seenCrew.has(`Creator:${c.name}`)) continue;
+      seenCrew.add(`Creator:${c.name}`);
+      crew.push({ name: c.name, role: 'Creator' });
+    }
+  }
+  for (const c of data.credits?.crew || []) {
+    if (!c?.name || !c?.job || !keyJobs.has(c.job)) continue;
+    const key = `${c.job}:${c.name}`;
+    if (seenCrew.has(key)) continue;
+    seenCrew.add(key);
+    crew.push({ name: c.name, role: c.job });
+    if (crew.length >= 6) break;
+  }
   const ytTrailer = (data.videos?.results || []).find(
     (v) => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser')
   );
@@ -556,17 +638,89 @@ export async function staticFetchTmdbDetail(
         }))
     : [];
 
+  const relatedRaw = [...(data.recommendations?.results || []), ...(data.similar?.results || [])];
+  const seenRelated = new Set<number>();
+  const related: MovieSummary[] = [];
+  for (const item of relatedRaw) {
+    if (!item?.id || seenRelated.has(item.id)) continue;
+    seenRelated.add(item.id);
+    const norm = normalizeTmdbItem(item, cleanType, genreMaps);
+    if (!isValidTmdbMovie(norm)) continue;
+    related.push(norm);
+    if (related.length >= 12) break;
+  }
+
   return {
     ...normalizeTmdbItem(data, cleanType, genreMaps),
     director,
     cast,
+    crew,
     youtubeKey: ytTrailer?.key || null,
     numberOfSeasons: data.number_of_seasons || seasons.length || null,
     seasons,
     streams: [],
     subtitles: [],
-    related: (data.similar?.results || []).slice(0, 8).map((item) => normalizeTmdbItem(item, cleanType, genreMaps))
+    related
   };
+}
+
+interface TmdbRawSeason {
+  season_number?: number;
+  name?: string;
+  overview?: string;
+  episodes?: {
+    episode_number?: number;
+    name?: string;
+    overview?: string;
+    runtime?: number | null;
+    still_path?: string | null;
+    air_date?: string | null;
+    vote_average?: number | null;
+  }[];
+}
+
+export async function staticFetchTmdbSeason(
+  id: string,
+  seasonNumber: number,
+  signal?: AbortSignal
+): Promise<SeasonDetail> {
+  const safeSeason = Math.max(1, Math.min(99, Math.floor(Number(seasonNumber)) || 1));
+  const cacheKey = `${id}:${safeSeason}`;
+  const cached = staticSeasonCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.value;
+  }
+
+  const data = await fetchTmdbDirect<TmdbRawSeason>(
+    `/tv/${encodeURIComponent(id)}/season/${safeSeason}`,
+    { language: 'en-US' },
+    undefined,
+    signal
+  );
+
+  const episodes = Array.isArray(data.episodes)
+    ? data.episodes.map((ep) => ({
+        episodeNumber: Number(ep.episode_number) || 1,
+        name: ep.name || `Episode ${ep.episode_number || 1}`,
+        overview: ep.overview || '',
+        runtimeMinutes: typeof ep.runtime === 'number' && ep.runtime > 0 ? ep.runtime : null,
+        stillUrl: ep.still_path ? `https://image.tmdb.org/t/p/w300${ep.still_path}` : null,
+        airDate: ep.air_date || null,
+        rating:
+          typeof ep.vote_average === 'number' && ep.vote_average > 0
+            ? Number(ep.vote_average.toFixed(1))
+            : null
+      }))
+    : [];
+
+  const result: SeasonDetail = {
+    seasonNumber: Number(data.season_number) || safeSeason,
+    name: data.name || `Season ${safeSeason}`,
+    overview: data.overview || '',
+    episodes
+  };
+  staticSeasonCache.set(cacheKey, { value: result, expiresAt: Date.now() + TOP10_TTL_MS });
+  return result;
 }
 
 export async function staticResolveImdbId(
@@ -603,7 +757,7 @@ export async function staticResolveImdbId(
       title: movieHit.title || movieHit.original_title || imdbId,
       year: movieHit.release_date ? Number(movieHit.release_date.slice(0, 4)) : null,
       overview: movieHit.overview || 'No synopsis available.',
-      posterUrl: movieHit.poster_path ? `https://image.tmdb.org/t/p/w500${movieHit.poster_path}` : null,
+      posterUrl: movieHit.poster_path ? `https://image.tmdb.org/t/p/w342${movieHit.poster_path}` : null,
       rating: movieHit.vote_average ? Number(movieHit.vote_average.toFixed(1)) : null,
       playerBaseUrl
     };
@@ -616,7 +770,7 @@ export async function staticResolveImdbId(
     title: tvHit!.name || tvHit!.original_name || imdbId,
     year: tvHit!.first_air_date ? Number(tvHit!.first_air_date.slice(0, 4)) : null,
     overview: tvHit!.overview || 'No synopsis available.',
-    posterUrl: tvHit!.poster_path ? `https://image.tmdb.org/t/p/w500${tvHit!.poster_path}` : null,
+    posterUrl: tvHit!.poster_path ? `https://image.tmdb.org/t/p/w342${tvHit!.poster_path}` : null,
     rating: tvHit!.vote_average ? Number(tvHit!.vote_average.toFixed(1)) : null,
     playerBaseUrl
   };

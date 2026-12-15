@@ -10,7 +10,7 @@
     "dev": "node server/dev.mjs",
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.mjs",
-    "test": "node --test tests/api.test.mjs tests/captions.test.mjs tests/skips.test.mjs tests/top10.test.mjs tests/migration.test.mjs",
+    "test": "node --test tests/api.test.mjs tests/captions.test.mjs tests/skips.test.mjs tests/top10.test.mjs tests/migration.test.mjs tests/storage.test.mjs",
     "electron:dev": "node electron/dev.mjs",
     "electron:build": "npm run build && electron-builder --win",
     "android:sync": "npx cap sync android",

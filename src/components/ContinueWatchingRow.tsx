@@ -16,7 +16,7 @@ const FINISHED_RATIO = 0.95;
 function subtitleFor(progress: WatchProgress): string {
   const { movie } = progress;
   if (movie.mediaType === 'tv') {
-    return `S${progress.season || 1}:E${progress.episode || 1}`;
+    return `Season ${progress.season || 1} · Episode ${progress.episode || 1}`;
   }
   return [movie.year, movie.genres[0]].filter(Boolean).join(' · ');
 }
@@ -77,9 +77,12 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
           {entries.map(([key, progress]) => {
             const { movie } = progress;
             const hasTimedProgress = progress.duration > 0 && progress.currentTime > 0;
-            const ratio = hasTimedProgress ? Math.min(1, progress.currentTime / progress.duration) : 0.06;
+            const ratio = hasTimedProgress ? Math.max(0.04, Math.min(1, progress.currentTime / progress.duration)) : 0.08;
+            const percent = hasTimedProgress ? Math.round(ratio * 100) : null;
+            const isTv = movie.mediaType === 'tv';
+            const tvBadge = isTv ? `S${progress.season || 1}:E${progress.episode || 1}` : null;
             const rightLabel = hasTimedProgress
-              ? formatTimeLeft(progress.duration - progress.currentTime)
+              ? `${formatTimeLeft(progress.duration - progress.currentTime)} (${percent}%)`
               : 'Resume';
             return (
               <div key={key || movieKey(movie)} className="nf-tile cw-tile">
@@ -87,7 +90,7 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
                   className="nf-tile-media cw-media"
                   role="button"
                   tabIndex={0}
-                  aria-label={`Resume ${movie.title}`}
+                  aria-label={`Resume ${movie.title}${tvBadge ? ` ${tvBadge}` : ''}`}
                   onClick={() => onResume(movie)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -102,6 +105,7 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
                     year={movie.year}
                     className="nf-tile-img"
                   />
+                  {tvBadge ? <span className="cw-ep-badge tabular">{tvBadge}</span> : null}
                   <div className="cw-play" aria-hidden="true">
                     <Play size={22} fill="currentColor" />
                   </div>
@@ -117,7 +121,14 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
                   >
                     <X size={16} />
                   </button>
-                  <div className="cw-progress" aria-hidden="true">
+                  <div
+                    className="cw-progress"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percent ?? 8}
+                    aria-label={percent !== null ? `${percent}% watched` : 'In progress'}
+                  >
                     <span style={{ width: `${ratio * 100}%` }} />
                   </div>
                 </div>

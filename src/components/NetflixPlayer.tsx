@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { activeCueText, formatClock, parseCaptions } from '../captions';
 import type { CaptionCue } from '../captions';
+import { enterImmersiveFullscreen, exitImmersiveFullscreen, isFullscreenActive } from '../capacitor';
 import type { SubtitleTrack, VideoStream } from '../types';
 import { useContentFilter } from './useContentFilter';
 
@@ -31,11 +32,13 @@ interface NetflixPlayerProps {
   contentKey: string;
   title: string;
   episodeLabel?: string | null;
+  nextEpisodeLabel?: string | null;
   streams: VideoStream[];
   subtitles: SubtitleTrack[];
   poster?: string | null;
   startAt?: number;
   onProgress: (currentTime: number, duration: number) => void;
+  onNextEpisode?: () => void;
   onClose: () => void;
 }
 
@@ -78,11 +81,13 @@ export function NetflixPlayer({
   contentKey,
   title,
   episodeLabel,
+  nextEpisodeLabel,
   streams,
   subtitles,
   poster,
   startAt = 0,
   onProgress,
+  onNextEpisode,
   onClose
 }: NetflixPlayerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -160,9 +165,16 @@ export function NetflixPlayer({
   }, [playing, menu, pokeControls]);
 
   useEffect(() => {
-    const onFullscreenChange = () => setFullscreen(document.fullscreenElement === containerRef.current);
+    const onFullscreenChange = () => setFullscreen(isFullscreenActive(containerRef.current));
     document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+      if (isFullscreenActive(containerRef.current)) {
+        exitImmersiveFullscreen().catch(() => undefined);
+      }
+    };
   }, []);
 
   const togglePlay = useCallback(() => {
@@ -198,8 +210,11 @@ export function NetflixPlayer({
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
-    else el.requestFullscreen?.().catch(() => undefined);
+    if (isFullscreenActive()) {
+      exitImmersiveFullscreen().catch(() => undefined);
+    } else {
+      enterImmersiveFullscreen(el).catch(() => undefined);
+    }
   }, []);
 
   const filter = useContentFilter({ videoRef, contentKey, currentTime, playing, seekTo });
@@ -389,6 +404,13 @@ export function NetflixPlayer({
           onPause={() => {
             setPlaying(false);
             saveProgress(true);
+          }}
+          onEnded={() => {
+            setPlaying(false);
+            saveProgress(true);
+            if (onNextEpisode) {
+              onNextEpisode();
+            }
           }}
           onWaiting={() => setWaiting(true)}
           onPlaying={() => setWaiting(false)}
@@ -777,6 +799,19 @@ export function NetflixPlayer({
               ) : null}
             </div>
 
+            {nextEpisodeLabel && onNextEpisode ? (
+              <button
+                type="button"
+                className="nfp-pill"
+                onClick={onNextEpisode}
+                aria-label={`Play next episode ${nextEpisodeLabel}`}
+                title={`Next episode (${nextEpisodeLabel})`}
+              >
+                <FastForward size={18} />
+                <span>Next {nextEpisodeLabel}</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               className="nfp-icon"
@@ -792,3 +827,5 @@ export function NetflixPlayer({
     </div>
   );
 }
+
+export default NetflixPlayer;

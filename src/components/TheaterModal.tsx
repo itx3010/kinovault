@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   Film,
   Loader2,
@@ -16,6 +17,7 @@ import {
 import {
   fetchReleaseDetail,
   fetchTmdbDetail,
+  fetchTmdbSeason,
   resolvePlayerUrls
 } from '../api';
 import type {
@@ -23,14 +25,23 @@ import type {
   MovieSummary,
   PlayerResolveResponse,
   ResolvedServerEntry,
+  SeasonDetail,
   WatchProgress
 } from '../types';
 import { formatClock } from '../captions';
 import { NetflixIframeFrame } from './NetflixIframeFrame';
 import type { ServerOptionItem } from './NetflixIframeFrame';
-import { NetflixPlayer } from './NetflixPlayer';
-import { loadPopupShield, movieKey, savePopupShield } from '../storage';
+import {
+  loadPopupShield,
+  loadPreferredServer,
+  loadSavedServerForTitle,
+  movieKey,
+  savePopupShield,
+  saveServerForTitle
+} from '../storage';
 import { PosterImage } from './PosterImage';
+
+const LazyNetflixPlayer = lazy(() => import('./NetflixPlayer'));
 
 interface TheaterModalProps {
   movie: MovieSummary;
@@ -54,6 +65,14 @@ function formatDuration(minutes: number | null): string {
   return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 }
 
+function findServerKeyByName(servers: ServerOptionItem[], targetName: string | null): string | null {
+  if (!targetName) return null;
+  const lower = targetName.trim().toLowerCase();
+  if (!lower) return null;
+  const match = servers.find((item) => item.entry.name.trim().toLowerCase() === lower);
+  return match ? match.key : null;
+}
+
 export function TheaterModal({
   movie,
   saved,
@@ -67,6 +86,7 @@ export function TheaterModal({
 }: TheaterModalProps) {
   const isTmdb = movie.source === 'tmdb';
   const mediaType = movie.mediaType === 'tv' ? 'tv' : 'movie';
+  const titleKey = movieKey(movie);
 
   const [detail, setDetail] = useState<MovieDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,9 +95,14 @@ export function TheaterModal({
   const [lightsOut, setLightsOut] = useState(false);
   const [playerOpen, setPlayerOpen] = useState(true);
   const [playerStartAt, setPlayerStartAt] = useState(0);
+  const [trailerMode, setTrailerMode] = useState(false);
 
   const [season, setSeason] = useState(() => (isTmdb && mediaType === 'tv' ? savedProgress?.season || 1 : 1));
   const [episode, setEpisode] = useState(() => (isTmdb && mediaType === 'tv' ? savedProgress?.episode || 1 : 1));
+  const [seasonDetail, setSeasonDetail] = useState<SeasonDetail | null>(null);
+  const [seasonLoading, setSeasonLoading] = useState(false);
+  const [seasonError, setSeasonError] = useState<string | null>(null);
+
   const [popupShield, setPopupShield] = useState<boolean>(() => loadPopupShield());
   const [resolvedPlayer, setResolvedPlayer] = useState<PlayerResolveResponse | null>(null);
   const [playerLoading, setPlayerLoading] = useState(false);
@@ -88,6 +113,7 @@ export function TheaterModal({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const detailsRef = useRef<HTMLDivElement | null>(null);
   const relatedRef = useRef<HTMLDivElement | null>(null);
+  const serverInitializedForRef = useRef<string | null>(null);
   const [relatedCanPrev, setRelatedCanPrev] = useState(false);
   const [relatedCanNext, setRelatedCanNext] = useState(false);
 
@@ -104,11 +130,15 @@ export function TheaterModal({
     setError(null);
     setDetail(null);
     setPlayerOpen(true);
+    setTrailerMode(false);
+    setSeasonDetail(null);
+    setSeasonError(null);
     const resumeAt = savedProgressRef.current?.currentTime || 0;
     setPlayerStartAt(resumeAt >= RESUME_MIN_SECONDS ? resumeAt : 0);
     setSeason(movie.source === 'tmdb' && mediaType === 'tv' ? savedProgressRef.current?.season || 1 : 1);
     setEpisode(movie.source === 'tmdb' && mediaType === 'tv' ? savedProgressRef.current?.episode || 1 : 1);
     setSelectedServerKey('primary:0');
+    serverInitializedForRef.current = null;
 
     if (backdropRef.current && !focusDetails) {
       backdropRef.current.scrollTo({ top: 0, behavior: 'auto' });
@@ -140,6 +170,33 @@ export function TheaterModal({
     }, 60);
     return () => window.clearTimeout(timer);
   }, [focusDetails, movie.id]);
+
+  useEffect(() => {
+    if (!isTmdb || mediaType !== 'tv') {
+      setSeasonDetail(null);
+      setSeasonLoading(false);
+      setSeasonError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSeasonLoading(true);
+    setSeasonError(null);
+
+    fetchTmdbSeason(movie.id, season, controller.signal)
+      .then((data) => {
+        setSeasonDetail(data);
+        setSeasonLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setSeasonDetail(null);
+        setSeasonError(err instanceof Error ? err.message : 'Unable to load episode guide.');
+        setSeasonLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [isTmdb, mediaType, movie.id, season]);
 
   useEffect(() => {
     if (!isTmdb) {
@@ -217,6 +274,20 @@ export function TheaterModal({
     [primaryServers, backupServers]
   );
 
+  useEffect(() => {
+    if (allServers.length === 0) return;
+    if (serverInitializedForRef.current === titleKey) return;
+    serverInitializedForRef.current = titleKey;
+
+    const savedForTitle = loadSavedServerForTitle(titleKey);
+    const preferredGlobal = loadPreferredServer();
+    const matchedKey =
+      findServerKeyByName(allServers, savedForTitle) ||
+      findServerKeyByName(allServers, preferredGlobal) ||
+      allServers[0].key;
+    setSelectedServerKey(matchedKey);
+  }, [allServers, titleKey]);
+
   const activeServerIndex = useMemo(() => {
     if (allServers.length === 0) return 0;
     const idx = allServers.findIndex((item) => item.key === selectedServerKey);
@@ -232,9 +303,41 @@ export function TheaterModal({
     return detail.seasons.find((s) => s.seasonNumber === season) || null;
   }, [detail?.seasons, season]);
 
+  const seasonEpisodes = seasonDetail?.seasonNumber === season ? seasonDetail.episodes : [];
   const totalSeasons = detail?.numberOfSeasons || detail?.seasons?.length || 99;
-  const knownEpisodeCount = currentSeasonMeta?.episodeCount || 0;
+  const knownEpisodeCount = seasonEpisodes.length || currentSeasonMeta?.episodeCount || 0;
   const maxEpisodes = knownEpisodeCount || 999;
+
+  const nextEpisodeTarget = useMemo(() => {
+    if (mediaType !== 'tv') return null;
+    if (knownEpisodeCount > 0) {
+      if (episode < knownEpisodeCount) {
+        return { season, episode: episode + 1 };
+      }
+      const nextSeason = detail?.seasons
+        ?.filter((s) => s.seasonNumber > season)
+        .sort((a, b) => a.seasonNumber - b.seasonNumber)[0];
+      if (nextSeason) {
+        return { season: nextSeason.seasonNumber, episode: 1 };
+      }
+      return null;
+    }
+    if (episode < maxEpisodes) {
+      return { season, episode: episode + 1 };
+    }
+    return null;
+  }, [mediaType, knownEpisodeCount, episode, season, detail?.seasons, maxEpisodes]);
+
+  const nextEpisodeLabel = nextEpisodeTarget
+    ? `S${nextEpisodeTarget.season}:E${nextEpisodeTarget.episode}`
+    : null;
+
+  const handleNextEpisode = useCallback(() => {
+    if (!nextEpisodeTarget) return;
+    setSeason(nextEpisodeTarget.season);
+    setEpisode(nextEpisodeTarget.episode);
+    setTrailerMode(false);
+  }, [nextEpisodeTarget]);
 
   const updateRelatedScroll = useCallback(() => {
     const el = relatedRef.current;
@@ -284,22 +387,54 @@ export function TheaterModal({
     });
   };
 
-  const cycleSource = () => {
+  const handleSelectServer = useCallback(
+    (key: string) => {
+      setSelectedServerKey(key);
+      const found = allServers.find((item) => item.key === key);
+      if (found) {
+        saveServerForTitle(titleKey, found.entry.name);
+      }
+    },
+    [allServers, titleKey]
+  );
+
+  const cycleSource = useCallback(() => {
     if (allServers.length < 2) return;
     const next = allServers[(activeServerIndex + 1) % allServers.length];
     setSelectedServerKey(next.key);
-  };
+    saveServerForTitle(titleKey, next.entry.name);
+  }, [allServers, activeServerIndex, titleKey]);
 
   const handleSeasonSelect = (nextSeason: number) => {
     const safe = Math.max(1, Math.floor(nextSeason) || 1);
     if (safe === season) return;
     setSeason(safe);
     setEpisode(1);
+    setTrailerMode(false);
+  };
+
+  const handleEpisodeSelect = (nextEpisode: number) => {
+    const safe = Math.max(1, Math.floor(nextEpisode) || 1);
+    setEpisode(safe);
+    setTrailerMode(false);
+    backdropRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleToggleTrailer = () => {
+    if (!youtubeKey) return;
+    setTrailerMode((prev) => {
+      const next = !prev;
+      if (next) {
+        backdropRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return next;
+    });
   };
 
   const backdropArt = activeMovie.backdropUrl || activeMovie.posterUrl;
   const showSeasonPills = Boolean(detail?.seasons && detail.seasons.length > 0 && detail.seasons.length <= 8);
   const showEpisodePills = knownEpisodeCount > 0 && knownEpisodeCount <= MAX_EPISODE_PILLS;
+  const crewMembers = detail?.crew || [];
 
   return (
     <div
@@ -319,6 +454,9 @@ export function TheaterModal({
             episodeLabel={
               mediaType === 'tv' ? `S${season}:E${episode}` : activeMovie.year ? String(activeMovie.year) : null
             }
+            nextEpisodeLabel={nextEpisodeLabel}
+            trailerKey={youtubeKey}
+            trailerMode={trailerMode}
             saved={saved}
             lightsOut={lightsOut}
             loading={playerLoading}
@@ -331,12 +469,14 @@ export function TheaterModal({
             activeServerIndex={activeServerIndex}
             effectiveSandbox={effectiveSandbox}
             onClose={onClose}
-            onSelectServer={setSelectedServerKey}
+            onSelectServer={handleSelectServer}
             onCycleSource={cycleSource}
             onRetryPlayer={() => setPlayerRetryTick((v) => v + 1)}
             onTogglePopupShield={togglePopupShield}
             onToggleSave={() => onToggleSave(movie)}
             onToggleLightsOut={() => setLightsOut((v) => !v)}
+            onToggleTrailer={youtubeKey ? handleToggleTrailer : undefined}
+            onNextEpisode={nextEpisodeTarget ? handleNextEpisode : undefined}
           />
         ) : (
           <>
@@ -467,18 +607,32 @@ export function TheaterModal({
         )}
 
         {nativePlayerVisible ? (
-          <NetflixPlayer
-            key={`${movie.source}:${movie.id}:${playerStartAt}`}
-            contentKey={movieKey(movie)}
-            title={activeMovie.title}
-            episodeLabel={activeMovie.year ? String(activeMovie.year) : null}
-            streams={streams}
-            subtitles={detail?.subtitles || []}
-            poster={activeMovie.backdropUrl || activeMovie.posterUrl}
-            startAt={playerStartAt}
-            onProgress={handlePlayerProgress}
-            onClose={() => setPlayerOpen(false)}
-          />
+          <Suspense
+            fallback={
+              <div className="nfp" role="status" aria-label="Loading player">
+                <div className="nfp-spinner">
+                  <Loader2 size={44} className="spin" />
+                </div>
+              </div>
+            }
+          >
+            <LazyNetflixPlayer
+              key={`${movie.source}:${movie.id}:${season}:${episode}:${playerStartAt}`}
+              contentKey={movieKey(movie)}
+              title={activeMovie.title}
+              episodeLabel={
+                mediaType === 'tv' ? `S${season}:E${episode}` : activeMovie.year ? String(activeMovie.year) : null
+              }
+              nextEpisodeLabel={nextEpisodeLabel}
+              streams={streams}
+              subtitles={detail?.subtitles || []}
+              poster={activeMovie.backdropUrl || activeMovie.posterUrl}
+              startAt={playerStartAt}
+              onProgress={handlePlayerProgress}
+              onNextEpisode={nextEpisodeTarget ? handleNextEpisode : undefined}
+              onClose={() => setPlayerOpen(false)}
+            />
+          </Suspense>
         ) : null}
 
         {isTmdb && mediaType === 'tv' ? (
@@ -539,7 +693,7 @@ export function TheaterModal({
                   type="button"
                   className="mini-btn"
                   disabled={episode <= 1}
-                  onClick={() => setEpisode((ep) => Math.max(1, ep - 1))}
+                  onClick={() => handleEpisodeSelect(Math.max(1, episode - 1))}
                   title="Previous episode"
                 >
                   <ChevronLeft size={14} />
@@ -548,9 +702,9 @@ export function TheaterModal({
                 <button
                   type="button"
                   className="mini-btn"
-                  disabled={episode >= maxEpisodes}
-                  onClick={() => setEpisode((ep) => Math.min(maxEpisodes, ep + 1))}
-                  title="Next episode"
+                  disabled={!nextEpisodeTarget}
+                  onClick={handleNextEpisode}
+                  title={nextEpisodeLabel ? `Next episode (${nextEpisodeLabel})` : 'Next episode'}
                 >
                   Next
                   <ChevronRight size={14} />
@@ -558,7 +712,81 @@ export function TheaterModal({
               </div>
             </div>
 
-            {showEpisodePills ? (
+            {seasonLoading ? (
+              <div className="episode-rich-list" aria-busy="true" aria-label={`Loading Season ${season} episodes`}>
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="episode-card skeleton">
+                    <div className="episode-still-box skeleton-shimmer" />
+                    <div className="episode-card-body">
+                      <div className="detail-skel-line short" />
+                      <div className="detail-skel-line long" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : seasonEpisodes.length > 0 ? (
+              <div className="episode-rich-list" role="list" aria-label={`Season ${season} episodes`}>
+                {seasonEpisodes.map((ep) => {
+                  const selected = episode === ep.episodeNumber;
+                  return (
+                    <button
+                      key={ep.episodeNumber}
+                      type="button"
+                      role="listitem"
+                      className={`episode-card${selected ? ' active' : ''}`}
+                      aria-pressed={selected}
+                      aria-label={`Season ${season} Episode ${ep.episodeNumber}: ${ep.name}`}
+                      onClick={() => handleEpisodeSelect(ep.episodeNumber)}
+                    >
+                      <div className="episode-still-box">
+                        {ep.stillUrl ? (
+                          <img
+                            src={ep.stillUrl}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="episode-still-img"
+                          />
+                        ) : (
+                          <div className="episode-still-fallback" aria-hidden="true">
+                            <Film size={20} />
+                          </div>
+                        )}
+                        <span className="episode-still-num tabular">E{ep.episodeNumber}</span>
+                        <span className="episode-still-play" aria-hidden="true">
+                          <Play size={14} fill="currentColor" />
+                        </span>
+                      </div>
+
+                      <div className="episode-card-body">
+                        <div className="episode-card-head">
+                          <span className="episode-card-title">
+                            <span className="episode-card-idx tabular">{ep.episodeNumber}.</span> {ep.name}
+                          </span>
+                          <div className="episode-card-meta tabular">
+                            {ep.runtimeMinutes ? (
+                              <span className="episode-meta-item">
+                                <Clock size={11} />
+                                {ep.runtimeMinutes}m
+                              </span>
+                            ) : null}
+                            {ep.rating ? (
+                              <span className="episode-meta-item rating">
+                                <Star size={11} fill="currentColor" />
+                                {ep.rating.toFixed(1)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        {ep.overview ? (
+                          <p className="episode-card-overview">{ep.overview}</p>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : showEpisodePills ? (
               <div className="episode-pill-grid" role="group" aria-label={`Season ${season} episodes`}>
                 {Array.from({ length: knownEpisodeCount }, (_, idx) => {
                   const epNum = idx + 1;
@@ -570,7 +798,7 @@ export function TheaterModal({
                       className={`episode-pill tabular${selected ? ' active' : ''}`}
                       aria-pressed={selected}
                       aria-label={`Season ${season} Episode ${epNum}`}
-                      onClick={() => setEpisode(epNum)}
+                      onClick={() => handleEpisodeSelect(epNum)}
                     >
                       E{epNum}
                     </button>
@@ -586,13 +814,14 @@ export function TheaterModal({
                     min={1}
                     max={maxEpisodes}
                     value={episode}
-                    onChange={(e) => setEpisode(Math.max(1, Math.floor(Number(e.target.value)) || 1))}
+                    onChange={(e) => handleEpisodeSelect(Number(e.target.value))}
                     className="sort-select tabular tv-num-input"
                   />
                 </label>
                 {currentSeasonMeta ? (
                   <span className="shortcut-hint tabular">of {currentSeasonMeta.episodeCount}</span>
                 ) : null}
+                {seasonError ? <span className="shortcut-hint">{seasonError}</span> : null}
               </div>
             )}
           </div>
@@ -614,6 +843,16 @@ export function TheaterModal({
             <div className="theater-info">
               <div className="theater-title-row">
                 <h2 className="theater-detail-title">{activeMovie.title}</h2>
+                {isTmdb && youtubeKey ? (
+                  <button
+                    type="button"
+                    className={`detail-trailer-btn${trailerMode ? ' active' : ''}`}
+                    onClick={handleToggleTrailer}
+                  >
+                    {trailerMode ? <Play size={14} fill="currentColor" /> : <Film size={14} />}
+                    {trailerMode ? 'Back to Stream' : 'Watch Trailer'}
+                  </button>
+                ) : null}
               </div>
 
               <div className="chip-row">
@@ -654,7 +893,19 @@ export function TheaterModal({
                 </div>
               ) : (
                 <div className="detail-facts">
-                  {activeMovie.director ? (
+                  {crewMembers.length > 0 ? (
+                    <div className="fact-cast-block">
+                      <div className="fact-label">Crew</div>
+                      <div className="cast-list">
+                        {crewMembers.map((member) => (
+                          <span key={`${member.role}:${member.name}`} className="cast-chip crew-chip">
+                            <span>{member.name}</span>
+                            <small>{member.role}</small>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : activeMovie.director ? (
                     <div>
                       <div className="fact-label">{mediaType === 'tv' ? 'Creator' : 'Director'}</div>
                       <div className="fact-value">{activeMovie.director}</div>
@@ -754,3 +1005,5 @@ export function TheaterModal({
     </div>
   );
 }
+
+export default TheaterModal;

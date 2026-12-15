@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
   Check,
   Clock,
+  History,
   Info,
   KeyRound,
+  Loader2,
   Play,
   Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Star,
+  WifiOff,
   X
 } from 'lucide-react';
 import {
@@ -21,28 +24,36 @@ import {
   fetchTmdbTrending,
   searchTmdbCatalog
 } from './api';
+import { registerAndroidBackHandler } from './capacitor';
 import { CatalogRow } from './components/CatalogRow';
 import { ContinueWatchingRow } from './components/ContinueWatchingRow';
 import { MovieCard } from './components/MovieCard';
-import { ProviderSettingsModal } from './components/ProviderSettingsModal';
-import { TheaterModal } from './components/TheaterModal';
 import { Top10Row } from './components/Top10Row';
 import {
+  addRecentSearch,
+  clearRecentSearches,
   loadProgressMap,
+  loadRecentSearches,
   loadWatchlist,
   movieKey,
   recordWatchOpen,
   removeProgressEntry,
+  removeRecentSearch,
   saveProgressEntry,
   saveWatchlist
 } from './storage';
 import type {
+  BrowseSort,
   CatalogTab,
+  MediaType,
   MovieListResponse,
   MovieSummary,
   ProviderStatus,
   WatchProgress
 } from './types';
+
+const LazyTheaterModal = lazy(() => import('./components/TheaterModal'));
+const LazyProviderSettingsModal = lazy(() => import('./components/ProviderSettingsModal'));
 
 interface RowDefinition {
   id: string;
@@ -92,6 +103,12 @@ const TV_GENRE_OPTIONS: GenreOption[] = [
   { id: '10765', label: 'Sci-Fi & Fantasy' }
 ];
 
+const SORT_OPTIONS: { id: BrowseSort; label: string }[] = [
+  { id: 'popular', label: 'Popular' },
+  { id: 'newest', label: 'Newest' },
+  { id: 'top_rated', label: 'Top Rated' }
+];
+
 const NAV_ITEMS: { id: CatalogTab; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'tv', label: 'TV Shows' },
@@ -101,12 +118,23 @@ const NAV_ITEMS: { id: CatalogTab; label: string }[] = [
 ];
 
 const HERO_ROTATE_MS = 8500;
+const SEARCH_DEBOUNCE_MS = 300;
 
 function formatRuntime(minutes: number | null | undefined): string | null {
   if (!minutes || minutes <= 0) return null;
   const hrs = Math.floor(minutes / 60);
   const mins = minutes % 60;
   return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
+function resolveDiscoverSort(sort: BrowseSort, mediaType: MediaType): string {
+  if (sort === 'newest') {
+    return mediaType === 'tv' ? 'first_air_date.desc' : 'primary_release_date.desc';
+  }
+  if (sort === 'top_rated') {
+    return 'vote_average.desc';
+  }
+  return 'popularity.desc';
 }
 
 function getRowsForTab(tab: CatalogTab): RowDefinition[] {
@@ -154,14 +182,31 @@ function getRowsForTab(tab: CatalogTab): RowDefinition[] {
   ];
 }
 
+function ModalFallback() {
+  return (
+    <div className="modal-backdrop" role="status" aria-label="Loading view">
+      <div className="modal-lazy-fallback">
+        <Loader2 size={32} className="spin" />
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const [tab, setTab] = useState<CatalogTab>('home');
   const [selectedGenre, setSelectedGenre] = useState('');
+  const [browseSort, setBrowseSort] = useState<BrowseSort>('popular');
   const [scrolled, setScrolled] = useState(false);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
+  const [recentActiveIndex, setRecentActiveIndex] = useState(-1);
 
   const [rows, setRows] = useState<LoadedRow[]>([]);
   const [rowsLoading, setRowsLoading] = useState(true);
@@ -184,13 +229,39 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
 
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowsCacheRef = useRef<Map<CatalogTab, LoadedRow[]>>(new Map());
 
-  const openMovieModal = useCallback((movie: MovieSummary, focusDetails = false) => {
-    setModalFocusDetails(focusDetails);
-    setSelectedMovie(movie);
+  const filteredRecentSearches = useMemo(() => {
+    const q = searchInput.trim().toLowerCase();
+    if (!q) return recentSearches;
+    return recentSearches.filter((item) => item.toLowerCase().includes(q) && item.toLowerCase() !== q);
+  }, [recentSearches, searchInput]);
+
+  const showRecentDropdown = searchFocused && searchOpen && filteredRecentSearches.length > 0;
+
+  useEffect(() => {
+    setRecentActiveIndex(-1);
+  }, [searchInput, showRecentDropdown]);
+
+  const commitRecentSearch = useCallback((query: string) => {
+    const clean = query.trim();
+    if (clean.length < 2) return;
+    setRecentSearches(addRecentSearch(clean));
   }, []);
+
+  const openMovieModal = useCallback(
+    (movie: MovieSummary, focusDetails = false) => {
+      if (debouncedQuery) {
+        commitRecentSearch(debouncedQuery);
+      }
+      setSearchFocused(false);
+      setModalFocusDetails(focusDetails);
+      setSelectedMovie(movie);
+    },
+    [debouncedQuery, commitRecentSearch]
+  );
 
   const handleSelectMovie = useCallback(
     (movie: MovieSummary) => {
@@ -201,6 +272,31 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', 'dark');
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'kinovault:my_list' || e.key === 'kinovault:watchlist') {
+        setWatchlist(loadWatchlist());
+      } else if (e.key === 'kinovault:progress') {
+        setProgressMap(loadProgressMap());
+      } else if (e.key === 'kinovault:recent_searches') {
+        setRecentSearches(loadRecentSearches());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, []);
 
   useEffect(() => {
@@ -221,6 +317,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!searchFocused) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSearchFocused(false);
+        if (!searchInput.trim()) setSearchOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [searchFocused, searchInput]);
+
+  useEffect(() => {
     const controller = new AbortController();
     fetchProviderStatus(controller.signal)
       .then((status) => setProviderStatus(status))
@@ -229,10 +337,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
-    }, 280);
-    return () => clearTimeout(timer);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
   }, [searchInput]);
 
   useEffect(() => {
@@ -242,8 +350,10 @@ export function App() {
       if (e.key === '/' && (!activeTag || !['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag))) {
         e.preventDefault();
         setSearchOpen(true);
+        setSearchFocused(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
       } else if (e.key === 'Escape' && searchOpen && !searchInput) {
+        setSearchFocused(false);
         setSearchOpen(false);
       }
     };
@@ -251,11 +361,43 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedMovie, settingsOpen, searchOpen, searchInput]);
 
+  useEffect(() => {
+    return registerAndroidBackHandler(() => {
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (selectedMovie) {
+        setSelectedMovie(null);
+        setModalFocusDetails(false);
+        return true;
+      }
+      if (searchOpen || searchInput || debouncedQuery) {
+        setSearchInput('');
+        setDebouncedQuery('');
+        setSearchFocused(false);
+        setSearchOpen(false);
+        return true;
+      }
+      if (selectedGenre || browseSort !== 'popular') {
+        setSelectedGenre('');
+        setBrowseSort('popular');
+        return true;
+      }
+      if (tab !== 'home') {
+        setTab('home');
+        return true;
+      }
+      return false;
+    });
+  }, [settingsOpen, selectedMovie, searchOpen, searchInput, debouncedQuery, selectedGenre, browseSort, tab]);
+
   const isSearching = Boolean(debouncedQuery);
-  const isGenreFiltered = !isSearching && (tab === 'movies' || tab === 'tv') && Boolean(selectedGenre);
+  const isBrowseFiltered =
+    !isSearching && (tab === 'movies' || tab === 'tv') && (Boolean(selectedGenre) || browseSort !== 'popular');
 
   useEffect(() => {
-    if (isSearching || isGenreFiltered || tab === 'mylist') return;
+    if (isSearching || isBrowseFiltered || tab === 'mylist') return;
 
     const cached = rowsCacheRef.current.get(tab);
     if (cached && cached.length > 0 && reloadTick === 0) {
@@ -310,23 +452,25 @@ export function App() {
       });
 
     return () => controller.abort();
-  }, [tab, isSearching, isGenreFiltered, reloadTick]);
+  }, [tab, isSearching, isBrowseFiltered, reloadTick]);
 
   const loadGrid = useCallback(
     async (targetPage: number, append: boolean, signal?: AbortSignal) => {
-      if (!isSearching && !isGenreFiltered) return;
+      if (!isSearching && !isBrowseFiltered) return;
 
       if (append) setGridLoadingMore(true);
       else setGridLoading(true);
       setGridError(null);
 
       try {
+        const mediaType: MediaType = tab === 'tv' ? 'tv' : 'movie';
         const data = isSearching
           ? await searchTmdbCatalog(debouncedQuery, targetPage, signal)
           : await fetchTmdbDiscover(
               {
-                type: tab === 'tv' ? 'tv' : 'movie',
-                genre: selectedGenre,
+                type: mediaType,
+                genre: selectedGenre || undefined,
+                sort: resolveDiscoverSort(browseSort, mediaType),
                 page: targetPage
               },
               signal
@@ -352,15 +496,15 @@ export function App() {
         }
       }
     },
-    [isSearching, isGenreFiltered, debouncedQuery, tab, selectedGenre]
+    [isSearching, isBrowseFiltered, debouncedQuery, tab, selectedGenre, browseSort]
   );
 
   useEffect(() => {
-    if (!isSearching && !isGenreFiltered) return;
+    if (!isSearching && !isBrowseFiltered) return;
     const controller = new AbortController();
     loadGrid(1, false, controller.signal);
     return () => controller.abort();
-  }, [isSearching, isGenreFiltered, loadGrid, reloadTick]);
+  }, [isSearching, isBrowseFiltered, loadGrid, reloadTick]);
 
   const savedKeys = useMemo(() => new Set(watchlist.map(movieKey)), [watchlist]);
 
@@ -394,8 +538,9 @@ export function App() {
 
   const heroMovie = heroCandidates[heroIndex] || heroCandidates[0] || null;
 
-  const showHero = !isSearching && !isGenreFiltered && tab !== 'mylist' && !rowsLoading && !rowsError && Boolean(heroMovie);
-  const solidHeader = scrolled || isSearching || isGenreFiltered || tab === 'mylist' || !showHero;
+  const showHero =
+    !isSearching && !isBrowseFiltered && tab !== 'mylist' && !rowsLoading && !rowsError && Boolean(heroMovie);
+  const solidHeader = scrolled || isSearching || isBrowseFiltered || tab === 'mylist' || !showHero;
 
   useEffect(() => {
     if (!showHero || heroCandidates.length <= 1 || heroPaused || selectedMovie || settingsOpen) return;
@@ -411,26 +556,81 @@ export function App() {
   }, [showHero, heroCandidates.length, heroPaused, selectedMovie, settingsOpen]);
 
   const genreOptions = tab === 'tv' ? TV_GENRE_OPTIONS : MOVIE_GENRE_OPTIONS;
-  const activeGenreLabel = genreOptions.find((g) => g.id === selectedGenre)?.label || '';
+  const activeGenreLabel = genreOptions.find((g) => g.id === selectedGenre)?.label || 'All Genres';
+  const activeSortLabel = SORT_OPTIONS.find((s) => s.id === browseSort)?.label || 'Popular';
+  const missingTmdbKey = providerStatus !== null && !providerStatus.tmdbConfigured;
 
   const handleTabChange = (nextTab: CatalogTab) => {
     setTab(nextTab);
     setSelectedGenre('');
+    setBrowseSort('popular');
     setSearchInput('');
     setDebouncedQuery('');
+    setSearchFocused(false);
     setSearchOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openSearch = () => {
     setSearchOpen(true);
+    setSearchFocused(true);
     requestAnimationFrame(() => searchInputRef.current?.focus());
   };
 
   const clearSearch = () => {
     setSearchInput('');
     setDebouncedQuery('');
+    setRecentActiveIndex(-1);
     searchInputRef.current?.focus();
+  };
+
+  const applyRecentSearch = (query: string) => {
+    setSearchInput(query);
+    setDebouncedQuery(query);
+    commitRecentSearch(query);
+    setSearchFocused(false);
+    setRecentActiveIndex(-1);
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      if (filteredRecentSearches.length > 0) {
+        e.preventDefault();
+        setSearchFocused(true);
+        setRecentActiveIndex((prev) => (prev + 1) % filteredRecentSearches.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (filteredRecentSearches.length > 0) {
+        e.preventDefault();
+        setSearchFocused(true);
+        setRecentActiveIndex((prev) => (prev <= 0 ? filteredRecentSearches.length - 1 : prev - 1));
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (recentActiveIndex >= 0 && filteredRecentSearches[recentActiveIndex]) {
+        applyRecentSearch(filteredRecentSearches[recentActiveIndex]);
+      } else {
+        const clean = searchInput.trim();
+        if (clean) {
+          setDebouncedQuery(clean);
+          commitRecentSearch(clean);
+          setSearchFocused(false);
+        }
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (showRecentDropdown) {
+        setSearchFocused(false);
+        setRecentActiveIndex(-1);
+      } else if (searchInput) {
+        setSearchInput('');
+        setDebouncedQuery('');
+      } else {
+        setSearchFocused(false);
+        setSearchOpen(false);
+        searchInputRef.current?.blur();
+      }
+    }
   };
 
   const handleRetry = () => {
@@ -440,18 +640,108 @@ export function App() {
   };
 
   const handleJumpTop10 = () => {
-    const needsHome = tab !== 'home' || Boolean(searchInput) || Boolean(debouncedQuery) || Boolean(selectedGenre);
+    const needsHome =
+      tab !== 'home' || Boolean(searchInput) || Boolean(debouncedQuery) || Boolean(selectedGenre) || browseSort !== 'popular';
     if (needsHome) {
       setTab('home');
       setSelectedGenre('');
+      setBrowseSort('popular');
       setSearchInput('');
       setDebouncedQuery('');
+      setSearchFocused(false);
       setSearchOpen(false);
     }
     window.setTimeout(() => {
       document.getElementById('top10-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, needsHome ? 120 : 0);
   };
+
+  const renderBrowseToolbar = (inline: boolean) => (
+    <div className={`nf-browse-toolbar${inline ? ' inline' : ''}`}>
+      <div className="nf-browse-toolbar-top">
+        <div className="nf-browse-heading">
+          <h1 className="nf-page-title">{tab === 'tv' ? 'TV Shows' : 'Movies'}</h1>
+          {isBrowseFiltered ? (
+            <span className="nf-browse-active-summary">
+              {activeGenreLabel} · {activeSortLabel}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="nf-sort-group" role="group" aria-label="Sort titles">
+          {SORT_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`nf-sort-pill${browseSort === opt.id ? ' active' : ''}`}
+              aria-pressed={browseSort === opt.id}
+              onClick={() => setBrowseSort(opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="nf-genre-chips" role="group" aria-label="Filter by genre">
+        {genreOptions.map((g) => {
+          const active = selectedGenre === g.id;
+          return (
+            <button
+              key={g.id || 'all'}
+              type="button"
+              className={`nf-genre-chip${active ? ' active' : ''}`}
+              aria-pressed={active}
+              onClick={() => setSelectedGenre(g.id)}
+            >
+              {g.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const renderMissingKeySetupCard = (fallbackError: string) => (
+    <div className="nf-setup-card" role="region" aria-label="TMDB API setup guide">
+      <div className="nf-setup-icon" aria-hidden="true">
+        <KeyRound size={26} />
+      </div>
+      <h2>Connect TMDB to start browsing</h2>
+      <p>
+        KinoVault uses The Movie Database (TMDB) for posters, ratings, Top 10 charts, and TV episode guides. Add a free
+        API key in three quick steps:
+      </p>
+      <ol className="nf-setup-steps">
+        <li>
+          <span className="nf-setup-step-num tabular">1</span>
+          <span>
+            Create or sign in to a free TMDB account and copy your API key from{' '}
+            <code>themoviedb.org/settings/api</code>.
+          </span>
+        </li>
+        <li>
+          <span className="nf-setup-step-num tabular">2</span>
+          <span>Open Settings and paste your v3 API key or v4 Read Access Token.</span>
+        </li>
+        <li>
+          <span className="nf-setup-step-num tabular">3</span>
+          <span>Save to immediately unlock Home rows, Top 10, live search, and episode guides.</span>
+        </li>
+      </ol>
+      {fallbackError ? <p className="nf-setup-error-note">{fallbackError}</p> : null}
+      <div className="nf-state-actions">
+        <button type="button" className="nf-play-btn" onClick={() => setSettingsOpen(true)}>
+          <KeyRound size={16} />
+          Open Settings
+        </button>
+        <button type="button" className="nf-info-btn" onClick={handleRetry}>
+          <RefreshCw size={16} />
+          Try again
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="nf-app">
@@ -478,68 +768,139 @@ export function App() {
                 {item.label}
               </button>
             ))}
-            <button
-              type="button"
-              className="nf-nav-link"
-              onClick={handleJumpTop10}
-            >
+            <button type="button" className="nf-nav-link" onClick={handleJumpTop10}>
               Top 10
             </button>
           </nav>
         </div>
 
         <div className="nf-header-right">
-          <div className={`nf-search${searchOpen || searchInput ? ' open' : ''}`}>
-            <button
-              type="button"
-              className="nf-search-trigger"
-              aria-label="Search titles"
-              title="Search (/)"
-              onClick={() => {
-                if (searchOpen && !searchInput) setSearchOpen(false);
-                else openSearch();
-              }}
-            >
-              <Search size={19} />
-            </button>
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="nf-search-input"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              onFocus={() => setSearchOpen(true)}
-              onBlur={() => {
-                if (!searchInput.trim()) setSearchOpen(false);
-              }}
-              placeholder="Titles, genres..."
-              aria-label="Search movies and TV shows"
-            />
-            {searchInput ? (
+          <div ref={searchWrapRef} className="nf-search-wrap">
+            <div className={`nf-search${searchOpen || searchInput ? ' open' : ''}`}>
               <button
                 type="button"
-                className="nf-search-clear"
-                aria-label="Clear search"
-                title="Clear search"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={clearSearch}
+                className="nf-search-trigger"
+                aria-label="Search titles"
+                title="Search (/)"
+                onClick={() => {
+                  if (searchOpen && !searchInput) {
+                    setSearchFocused(false);
+                    setSearchOpen(false);
+                  } else {
+                    openSearch();
+                  }
+                }}
               >
-                <X size={16} />
+                <Search size={19} />
               </button>
+              <input
+                ref={searchInputRef}
+                type="text"
+                role="combobox"
+                aria-expanded={showRecentDropdown}
+                aria-controls="nf-recent-searches-list"
+                aria-activedescendant={
+                  recentActiveIndex >= 0 ? `nf-recent-opt-${recentActiveIndex}` : undefined
+                }
+                aria-autocomplete="list"
+                className="nf-search-input"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                onFocus={() => {
+                  setSearchOpen(true);
+                  setSearchFocused(true);
+                }}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Titles, genres..."
+                aria-label="Search movies and TV shows"
+              />
+              {searchInput ? (
+                <button
+                  type="button"
+                  className="nf-search-clear"
+                  aria-label="Clear search"
+                  title="Clear search"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={clearSearch}
+                >
+                  <X size={16} />
+                </button>
+              ) : null}
+            </div>
+
+            {showRecentDropdown ? (
+              <div
+                id="nf-recent-searches-list"
+                className="nf-recent-dropdown"
+                role="listbox"
+                aria-label="Recent searches"
+              >
+                <div className="nf-recent-header">
+                  <span>Recent searches</span>
+                  <button
+                    type="button"
+                    className="nf-recent-clear-all"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setRecentSearches(clearRecentSearches())}
+                  >
+                    Clear all
+                  </button>
+                </div>
+                {filteredRecentSearches.map((item, idx) => {
+                  const active = idx === recentActiveIndex;
+                  return (
+                    <div
+                      key={item}
+                      id={`nf-recent-opt-${idx}`}
+                      role="option"
+                      aria-selected={active}
+                      className={`nf-recent-item${active ? ' active' : ''}`}
+                      onMouseEnter={() => setRecentActiveIndex(idx)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => applyRecentSearch(item)}
+                    >
+                      <span className="nf-recent-label">
+                        <History size={14} />
+                        <span>{item}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="nf-recent-remove"
+                        aria-label={`Remove ${item} from recent searches`}
+                        title="Remove"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRecentSearches(removeRecentSearch(item));
+                        }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             ) : null}
           </div>
 
           <button
             type="button"
             className="nf-header-icon-btn"
-            aria-label="API and player settings"
-            title="API & Player Settings"
+            aria-label="Settings"
+            title="Settings"
             onClick={() => setSettingsOpen(true)}
           >
             <SlidersHorizontal size={18} />
           </button>
         </div>
       </header>
+
+      {isOffline ? (
+        <div className="nf-offline-banner" role="status" aria-live="polite">
+          <WifiOff size={15} />
+          <span>You are offline. Saved My List and watch history remain available.</span>
+        </div>
+      ) : null}
 
       <main className="nf-main">
         {isSearching ? (
@@ -549,33 +910,36 @@ export function App() {
                 <span className="nf-grid-kicker">Explore titles related to:</span>
                 <h1 className="nf-page-title">{debouncedQuery}</h1>
               </div>
-              <button type="button" className="nf-ghost-btn" onClick={() => {
-                setSearchInput('');
-                setDebouncedQuery('');
-                setSearchOpen(false);
-              }}>
+              <button
+                type="button"
+                className="nf-ghost-btn"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedQuery('');
+                  setSearchFocused(false);
+                  setSearchOpen(false);
+                }}
+              >
                 Clear search
               </button>
             </div>
 
             {gridError ? (
-              <div className="nf-state-panel" role="alert">
-                <AlertCircle size={26} />
-                <h3>Could not load search results</h3>
-                <p>{gridError}</p>
-                <div className="nf-state-actions">
-                  <button type="button" className="nf-play-btn" onClick={handleRetry}>
-                    <RefreshCw size={16} />
-                    Try again
-                  </button>
-                  {!providerStatus?.tmdbConfigured ? (
-                    <button type="button" className="nf-info-btn" onClick={() => setSettingsOpen(true)}>
-                      <KeyRound size={16} />
-                      Configure TMDB Key
+              missingTmdbKey ? (
+                renderMissingKeySetupCard(gridError)
+              ) : (
+                <div className="nf-state-panel" role="alert">
+                  <AlertCircle size={26} />
+                  <h3>Could not load search results</h3>
+                  <p>{gridError}</p>
+                  <div className="nf-state-actions">
+                    <button type="button" className="nf-play-btn" onClick={handleRetry}>
+                      <RefreshCw size={16} />
+                      Try again
                     </button>
-                  ) : null}
+                  </div>
                 </div>
-              </div>
+              )
             ) : gridLoading ? (
               <div className="nf-card-grid" aria-busy="true">
                 {Array.from({ length: 12 }).map((_, i) => (
@@ -625,7 +989,9 @@ export function App() {
             <div className="nf-grid-header">
               <h1 className="nf-page-title">My List</h1>
               {watchlist.length > 0 ? (
-                <span className="nf-count-label tabular">{watchlist.length} {watchlist.length === 1 ? 'title' : 'titles'}</span>
+                <span className="nf-count-label tabular">
+                  {watchlist.length} {watchlist.length === 1 ? 'title' : 'titles'}
+                </span>
               ) : null}
             </div>
 
@@ -656,39 +1022,48 @@ export function App() {
               </div>
             )}
           </section>
-        ) : isGenreFiltered ? (
-          <section className="nf-grid-page" aria-label={`${tab === 'tv' ? 'TV Shows' : 'Movies'} filtered by ${activeGenreLabel}`}>
-            <div className="nf-subbar inline">
-              <h1 className="nf-page-title">{tab === 'tv' ? 'TV Shows' : 'Movies'}</h1>
-              <select
-                aria-label="Filter by genre"
-                className="nf-genre-select"
-                value={selectedGenre}
-                onChange={(e) => setSelectedGenre(e.target.value)}
-              >
-                {genreOptions.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+        ) : isBrowseFiltered ? (
+          <section
+            className="nf-grid-page"
+            aria-label={`${tab === 'tv' ? 'TV Shows' : 'Movies'} filtered by ${activeGenreLabel}`}
+          >
+            {renderBrowseToolbar(true)}
 
             {gridError ? (
-              <div className="nf-state-panel" role="alert">
-                <AlertCircle size={26} />
-                <h3>Could not load {activeGenreLabel}</h3>
-                <p>{gridError}</p>
-                <button type="button" className="nf-play-btn" onClick={handleRetry}>
-                  <RefreshCw size={16} />
-                  Try again
-                </button>
-              </div>
+              missingTmdbKey ? (
+                renderMissingKeySetupCard(gridError)
+              ) : (
+                <div className="nf-state-panel" role="alert">
+                  <AlertCircle size={26} />
+                  <h3>Could not load {activeGenreLabel}</h3>
+                  <p>{gridError}</p>
+                  <button type="button" className="nf-play-btn" onClick={handleRetry}>
+                    <RefreshCw size={16} />
+                    Try again
+                  </button>
+                </div>
+              )
             ) : gridLoading ? (
               <div className="nf-card-grid" aria-busy="true">
                 {Array.from({ length: 12 }).map((_, i) => (
                   <div key={i} className="nf-tile-skeleton" />
                 ))}
+              </div>
+            ) : gridMovies.length === 0 ? (
+              <div className="nf-state-panel">
+                <Search size={26} />
+                <h3>No titles found for {activeGenreLabel}</h3>
+                <p>Try switching the sort order or clearing your genre filter.</p>
+                <button
+                  type="button"
+                  className="nf-ghost-btn"
+                  onClick={() => {
+                    setSelectedGenre('');
+                    setBrowseSort('popular');
+                  }}
+                >
+                  Reset filters
+                </button>
               </div>
             ) : (
               <>
@@ -724,24 +1099,6 @@ export function App() {
           </section>
         ) : (
           <>
-            {(tab === 'movies' || tab === 'tv') && !rowsLoading && !rowsError ? (
-              <div className="nf-subbar overlay">
-                <h1 className="nf-subbar-title">{tab === 'tv' ? 'TV Shows' : 'Movies'}</h1>
-                <select
-                  aria-label="Filter by genre"
-                  className="nf-genre-select"
-                  value={selectedGenre}
-                  onChange={(e) => setSelectedGenre(e.target.value)}
-                >
-                  {genreOptions.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
-
             {rowsLoading ? (
               <div className="nf-loading-shell" aria-busy="true" aria-label="Loading catalog">
                 <div className="nf-hero-skeleton">
@@ -771,23 +1128,25 @@ export function App() {
               </div>
             ) : rowsError ? (
               <section className="nf-grid-page">
-                <div className="nf-state-panel" role="alert">
-                  <AlertCircle size={28} />
-                  <h3>Unable to load catalog</h3>
-                  <p>{rowsError}</p>
-                  <div className="nf-state-actions">
-                    <button type="button" className="nf-play-btn" onClick={handleRetry}>
-                      <RefreshCw size={16} />
-                      Try again
-                    </button>
-                    {!providerStatus?.tmdbConfigured ? (
+                {missingTmdbKey ? (
+                  renderMissingKeySetupCard(rowsError)
+                ) : (
+                  <div className="nf-state-panel" role="alert">
+                    <AlertCircle size={28} />
+                    <h3>Unable to load catalog</h3>
+                    <p>{rowsError}</p>
+                    <div className="nf-state-actions">
+                      <button type="button" className="nf-play-btn" onClick={handleRetry}>
+                        <RefreshCw size={16} />
+                        Try again
+                      </button>
                       <button type="button" className="nf-info-btn" onClick={() => setSettingsOpen(true)}>
                         <KeyRound size={16} />
-                        Configure TMDB Key
+                        Settings
                       </button>
-                    ) : null}
+                    </div>
                   </div>
-                </div>
+                )}
               </section>
             ) : (
               <>
@@ -918,6 +1277,8 @@ export function App() {
                 ) : null}
 
                 <div className={`nf-rows-stack${showHero ? ' pulled' : ''}`}>
+                  {tab === 'movies' || tab === 'tv' ? renderBrowseToolbar(false) : null}
+
                   {tab === 'home' ? (
                     <ContinueWatchingRow
                       progressMap={progressMap}
@@ -1030,33 +1391,39 @@ export function App() {
       </footer>
 
       {selectedMovie ? (
-        <TheaterModal
-          movie={selectedMovie}
-          saved={savedKeys.has(movieKey(selectedMovie))}
-          savedProgress={progressMap[movieKey(selectedMovie)]}
-          focusDetails={modalFocusDetails}
-          onClose={() => {
-            setSelectedMovie(null);
-            setModalFocusDetails(false);
-          }}
-          onToggleSave={toggleWatchlist}
-          onProgressUpdate={handleProgressUpdate}
-          onRecordOpen={handleRecordOpen}
-          onSelectRelated={(related) => openMovieModal(related, false)}
-        />
+        <Suspense fallback={<ModalFallback />}>
+          <LazyTheaterModal
+            movie={selectedMovie}
+            saved={savedKeys.has(movieKey(selectedMovie))}
+            savedProgress={progressMap[movieKey(selectedMovie)]}
+            focusDetails={modalFocusDetails}
+            onClose={() => {
+              setSelectedMovie(null);
+              setModalFocusDetails(false);
+            }}
+            onToggleSave={toggleWatchlist}
+            onProgressUpdate={handleProgressUpdate}
+            onRecordOpen={handleRecordOpen}
+            onSelectRelated={(related) => openMovieModal(related, false)}
+          />
+        </Suspense>
       ) : null}
 
       {settingsOpen ? (
-        <ProviderSettingsModal
-          status={providerStatus}
-          onClose={() => setSettingsOpen(false)}
-          onUpdated={(next) => {
-            setProviderStatus(next);
-            rowsCacheRef.current.clear();
-            clearTop10Cache();
-            setReloadTick((v) => v + 1);
-          }}
-        />
+        <Suspense fallback={<ModalFallback />}>
+          <LazyProviderSettingsModal
+            status={providerStatus}
+            watchHistoryCount={Object.keys(progressMap).length}
+            onClose={() => setSettingsOpen(false)}
+            onWatchHistoryCleared={() => setProgressMap({})}
+            onUpdated={(next) => {
+              setProviderStatus(next);
+              rowsCacheRef.current.clear();
+              clearTop10Cache();
+              setReloadTick((v) => v + 1);
+            }}
+          />
+        </Suspense>
       ) : null}
     </div>
   );
