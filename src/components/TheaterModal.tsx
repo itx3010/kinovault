@@ -34,6 +34,7 @@ import type {
 } from '../types';
 import { formatClock } from '../captions';
 import { NetflixPlayer } from './NetflixPlayer';
+import { movieKey } from '../storage';
 import { PosterImage } from './PosterImage';
 
 interface TheaterModalProps {
@@ -529,6 +530,7 @@ export function TheaterModal({
         {nativePlayerVisible ? (
           <NetflixPlayer
             key={`${movie.source}:${movie.id}:${playerStartAt}`}
+            contentKey={movieKey(movie)}
             title={activeMovie.title}
             episodeLabel={activeMovie.year ? String(activeMovie.year) : null}
             streams={streams}

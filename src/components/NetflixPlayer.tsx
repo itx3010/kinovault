@@ -14,8 +14,10 @@ import {
   RotateCcw,
   RotateCw,
   Settings2,
+  ShieldCheck,
   Subtitles,
   Upload,
+  X,
   Volume1,
   Volume2,
   VolumeX
@@ -23,8 +25,10 @@ import {
 import { activeCueText, formatClock, parseCaptions } from '../captions';
 import type { CaptionCue } from '../captions';
 import type { SubtitleTrack, VideoStream } from '../types';
+import { useContentFilter } from './useContentFilter';
 
 interface NetflixPlayerProps {
+  contentKey: string;
   title: string;
   episodeLabel?: string | null;
   streams: VideoStream[];
@@ -35,7 +39,7 @@ interface NetflixPlayerProps {
   onClose: () => void;
 }
 
-type MenuName = 'subtitles' | 'quality' | null;
+type MenuName = 'subtitles' | 'quality' | 'filter' | null;
 
 interface CaptionOption {
   id: string;
@@ -71,6 +75,7 @@ function qualityLabel(stream: VideoStream): string {
 }
 
 export function NetflixPlayer({
+  contentKey,
   title,
   episodeLabel,
   streams,
@@ -196,6 +201,10 @@ export function NetflixPlayer({
     if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
     else el.requestFullscreen?.().catch(() => undefined);
   }, []);
+
+  const filter = useContentFilter({ videoRef, contentKey, currentTime, playing, seekTo });
+  const scanning = filter.preScan.running;
+  const showBlur = !scanning && (blurred || filter.shouldBlur);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -349,12 +358,12 @@ export function NetflixPlayer({
   const bufferedRatio = duration > 0 ? Math.min(1, bufferedEnd / duration) : 0;
   const tooltipRatio = dragRatio ?? hoverRatio;
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
-  const chromeHidden = !controlsVisible && playing && !menu;
+  const chromeHidden = scanning || (!controlsVisible && playing && !menu);
 
   return (
     <div
       ref={containerRef}
-      className={`nfp${chromeHidden ? ' idle' : ''}`}
+      className={`nfp${chromeHidden ? ' idle' : ''}${scanning ? ' scanning' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={`Now playing: ${title}`}
@@ -365,7 +374,7 @@ export function NetflixPlayer({
         <video
           key={activeStream.url}
           ref={videoRef}
-          className={`nfp-video${blurred ? ' blurred' : ''}`}
+          className={`nfp-video${showBlur ? ' blurred' : ''}`}
           src={activeStream.url}
           poster={poster || undefined}
           playsInline
@@ -408,7 +417,7 @@ export function NetflixPlayer({
         </div>
       ) : null}
 
-      {captionText ? (
+      {captionText && !scanning ? (
         <div className="nfp-captions" aria-live="polite">
           <span
             style={{
@@ -418,6 +427,16 @@ export function NetflixPlayer({
           >
             {captionText}
           </span>
+        </div>
+      ) : null}
+
+      {scanning ? (
+        <div className="nfp-scan-chip" role="status">
+          <Loader2 size={16} className="spin" />
+          <span className="tabular">Scanning {Math.round(filter.preScan.progress * 100)}%</span>
+          <button type="button" onClick={filter.cancelPreScan}>
+            Cancel
+          </button>
         </div>
       ) : null}
 
@@ -623,6 +642,101 @@ export function NetflixPlayer({
                     onChange={(e) => setCaptionBgOpacity(Number(e.target.value))}
                     aria-label="Subtitle background opacity"
                   />
+                </div>
+              ) : null}
+            </div>
+
+            <div className="nfp-menu-anchor">
+              <button
+                type="button"
+                className={`nfp-icon${filter.autoBlur || filter.localRanges.length || filter.sharedRanges.length ? ' active' : ''}`}
+                onClick={() => setMenu((m) => (m === 'filter' ? null : 'filter'))}
+                aria-haspopup="menu"
+                aria-expanded={menu === 'filter'}
+                aria-label="Content filter"
+                title="Content filter"
+              >
+                <ShieldCheck size={28} />
+              </button>
+              {menu === 'filter' ? (
+                <div className="nfp-menu nfp-filter-menu" role="menu" aria-label="Content filter">
+                  <div className="nfp-menu-label">Scene scanner</div>
+                  <div className={`nfp-filter-status ${filter.status.state}`}>{filter.status.message}</div>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={filter.autoBlur}
+                    className="nfp-menu-item"
+                    disabled={!filter.status.available}
+                    onClick={() => filter.setAutoBlur(!filter.autoBlur)}
+                  >
+                    <span>
+                      Live Auto-Blur
+                      <small>Checks the frame every 0.4s while playing</small>
+                    </span>
+                    {filter.autoBlur ? <Check size={16} /> : null}
+                  </button>
+                  <button
+                    type="button"
+                    className="nfp-menu-item"
+                    disabled={!filter.status.available || scanning}
+                    onClick={() => {
+                      setMenu(null);
+                      filter.startPreScan();
+                    }}
+                  >
+                    <span>
+                      Pre-Scan this video
+                      <small>Steps through every 2s and adds blur ranges</small>
+                    </span>
+                  </button>
+                  {filter.preScan.message ? <div className="nfp-menu-status">{filter.preScan.message}</div> : null}
+
+                  <div className="nfp-menu-label">Skip ranges</div>
+                  <div className="nfp-segmented nfp-mark-row">
+                    <button type="button" onClick={filter.markStart}>
+                      {filter.pendingStart === null ? 'Mark Start' : `Start ${formatClock(filter.pendingStart)}`}
+                    </button>
+                    <button type="button" onClick={filter.markEnd} disabled={filter.pendingStart === null}>
+                      Mark End
+                    </button>
+                  </div>
+                  {filter.localRanges.length || filter.sharedRanges.length ? (
+                    <ul className="nfp-range-list">
+                      {filter.localRanges.map((range) => (
+                        <li key={`local:${range.action}:${range.start}`}>
+                          <span className={`nfp-range-tag ${range.action}`}>{range.action}</span>
+                          <span className="tabular">
+                            {formatClock(range.start)} - {formatClock(range.end)}
+                          </span>
+                          <button
+                            type="button"
+                            className="nfp-range-remove"
+                            onClick={() => filter.removeRange(range)}
+                            aria-label={`Remove ${range.action} range at ${formatClock(range.start)}`}
+                          >
+                            <X size={14} />
+                          </button>
+                        </li>
+                      ))}
+                      {filter.sharedRanges.map((range) => (
+                        <li key={`shared:${range.action}:${range.start}`} className="shared">
+                          <span className={`nfp-range-tag ${range.action}`}>{range.action}</span>
+                          <span className="tabular">
+                            {formatClock(range.start)} - {formatClock(range.end)}
+                          </span>
+                          <small>skips.json</small>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="nfp-menu-status">No ranges for this title yet.</div>
+                  )}
+                  <button type="button" className="nfp-menu-item load" onClick={filter.exportSkips}>
+                    <span>Export skips.json</span>
+                    <Upload size={16} />
+                  </button>
+                  {filter.exportMessage ? <div className="nfp-menu-status">{filter.exportMessage}</div> : null}
                 </div>
               ) : null}
             </div>

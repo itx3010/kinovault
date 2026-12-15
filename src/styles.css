@@ -2193,6 +2193,140 @@ button {
   accent-color: #e50914;
 }
 
+.nfp-filter-menu {
+  width: 320px;
+}
+
+.nfp-filter-menu .nfp-menu-item span {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.nfp-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.nfp-filter-status {
+  margin: 0 16px 6px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.nfp-filter-status.ready {
+  border-left-color: #46d369;
+}
+
+.nfp-filter-status.error {
+  border-left-color: #e50914;
+}
+
+.nfp-mark-row {
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 6px;
+}
+
+.nfp-mark-row button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nfp-range-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px;
+}
+
+.nfp-range-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.nfp-range-list li small {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.nfp-range-tag {
+  min-width: 38px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.nfp-range-tag.skip {
+  background: rgba(229, 9, 20, 0.22);
+  color: #ff6b72;
+}
+
+.nfp-range-tag.blur {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.nfp-range-remove {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.nfp-range-remove:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.nfp-scan-chip {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.75);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nfp-scan-chip button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 3px;
+  background: transparent;
+  color: #ffffff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nfp.scanning .nfp-chrome {
+  opacity: 0;
+  pointer-events: none;
+}
+
 @media (max-width: 720px) {
   .nfp-pill {
     padding: 0 10px;
