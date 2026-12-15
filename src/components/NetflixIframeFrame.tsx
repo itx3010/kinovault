@@ -25,7 +25,7 @@ import type { CaptionCue } from '../captions';
 import type { ResolvedServerEntry } from '../types';
 import { useFilterStatus, useLiveAutoBlur } from './useLiveAutoBlur';
 
-const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock';
+const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-presentation allow-pointer-lock';
 const CAPTION_SIZES = [
   { id: 'small', label: 'Small', scale: 0.8 },
   { id: 'medium', label: 'Medium', scale: 1 },

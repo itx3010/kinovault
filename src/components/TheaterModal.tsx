@@ -29,7 +29,7 @@ import type {
 import { formatClock } from '../captions';
 import { NetflixIframeFrame } from './NetflixIframeFrame';
 import { NetflixPlayer } from './NetflixPlayer';
-import { movieKey } from '../storage';
+import { loadPopupShield, movieKey, savePopupShield } from '../storage';
 import { PosterImage } from './PosterImage';
 
 interface TheaterModalProps {
@@ -75,7 +75,7 @@ export function TheaterModal({
 
   const [season, setSeason] = useState(() => (isTmdb && mediaType === 'tv' ? savedProgress?.season || 1 : 1));
   const [episode, setEpisode] = useState(() => (isTmdb && mediaType === 'tv' ? savedProgress?.episode || 1 : 1));
-  const [shieldOverrides, setShieldOverrides] = useState<Record<string, boolean>>({});
+  const [popupShield, setPopupShield] = useState<boolean>(() => loadPopupShield());
   const [resolvedPlayer, setResolvedPlayer] = useState<PlayerResolveResponse | null>(null);
   const [playerLoading, setPlayerLoading] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
@@ -98,7 +98,6 @@ export function TheaterModal({
     setPlayerStartAt(resumeAt >= RESUME_MIN_SECONDS ? resumeAt : 0);
     setSeason(movie.source === 'tmdb' && mediaType === 'tv' ? savedProgressRef.current?.season || 1 : 1);
     setEpisode(movie.source === 'tmdb' && mediaType === 'tv' ? savedProgressRef.current?.episode || 1 : 1);
-    setShieldOverrides({});
     setSelectedServerKey('primary:0');
 
     const loader =
@@ -198,13 +197,7 @@ export function TheaterModal({
   }, [allServers, selectedServerKey]);
 
   const activeServer: ResolvedServerEntry | null = allServers[activeServerIndex]?.entry || null;
-
-  const effectiveSandbox = useMemo(() => {
-    if (Object.prototype.hasOwnProperty.call(shieldOverrides, selectedServerKey)) {
-      return shieldOverrides[selectedServerKey];
-    }
-    return activeServer?.sandbox ?? true;
-  }, [activeServer, selectedServerKey, shieldOverrides]);
+  const effectiveSandbox = popupShield;
 
   const currentSeasonMeta = useMemo(() => {
     if (!detail?.seasons?.length) return null;
@@ -230,10 +223,11 @@ export function TheaterModal({
   };
 
   const togglePopupShield = () => {
-    setShieldOverrides((prev) => ({
-      ...prev,
-      [selectedServerKey]: !effectiveSandbox
-    }));
+    setPopupShield((prev) => {
+      const next = !prev;
+      savePopupShield(next);
+      return next;
+    });
   };
 
   const cycleSource = () => {

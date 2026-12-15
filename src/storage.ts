@@ -3,6 +3,7 @@ import type { MovieSummary, WatchProgress } from './types';
 const THEME_KEY = 'kinovault:theme';
 const WATCHLIST_KEY = 'kinovault:watchlist';
 const PROGRESS_KEY = 'kinovault:progress';
+const POPUP_SHIELD_KEY = 'kinovault:popup_shield';
 
 export function movieKey(movie: Pick<MovieSummary, 'source' | 'id' | 'mediaType'>): string {
   return `${movie.source}:${movie.mediaType || 'movie'}:${movie.id}`;
@@ -21,6 +22,24 @@ export function loadTheme(): 'dark' | 'light' {
 export function saveTheme(theme: 'dark' | 'light'): void {
   try {
     localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    return;
+  }
+}
+
+export function loadPopupShield(): boolean {
+  try {
+    const saved = localStorage.getItem(POPUP_SHIELD_KEY);
+    if (saved === 'false') return false;
+  } catch {
+    return true;
+  }
+  return true;
+}
+
+export function savePopupShield(enabled: boolean): void {
+  try {
+    localStorage.setItem(POPUP_SHIELD_KEY, enabled ? 'true' : 'false');
   } catch {
     return;
   }
