@@ -59,7 +59,7 @@ export function loadProgressMap(): Record<string, WatchProgress> {
 export function saveProgressEntry(movie: MovieSummary, currentTime: number, duration: number): Record<string, WatchProgress> {
   const map = loadProgressMap();
   const key = movieKey(movie);
-  if (duration > 30 && currentTime / duration > 0.96) {
+  if (duration > 30 && currentTime / duration > 0.95) {
     delete map[key];
   } else if (currentTime >= 5 && duration > 20) {
     map[key] = {

@@ -19,6 +19,7 @@ import {
   searchTmdbCatalog
 } from './api';
 import { CatalogRow } from './components/CatalogRow';
+import { ContinueWatchingRow } from './components/ContinueWatchingRow';
 import { MovieCard } from './components/MovieCard';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { TheaterModal } from './components/TheaterModal';
@@ -26,6 +27,7 @@ import {
   loadProgressMap,
   loadWatchlist,
   movieKey,
+  removeProgressEntry,
   saveProgressEntry,
   saveWatchlist
 } from './storage';
@@ -339,6 +341,10 @@ export function App() {
 
   const handleProgressUpdate = useCallback((movie: MovieSummary, currentTime: number, duration: number) => {
     setProgressMap(saveProgressEntry(movie, currentTime, duration));
+  }, []);
+
+  const handleRemoveProgress = useCallback((key: string) => {
+    setProgressMap(removeProgressEntry(key));
   }, []);
 
   const heroCandidates = useMemo(() => {
@@ -785,6 +791,14 @@ export function App() {
                 ) : null}
 
                 <div className={`nf-rows-stack${showHero ? ' pulled' : ''}`}>
+                  {tab === 'home' ? (
+                    <ContinueWatchingRow
+                      progressMap={progressMap}
+                      onResume={setSelectedMovie}
+                      onRemove={handleRemoveProgress}
+                    />
+                  ) : null}
+
                   {tab === 'home' && watchlist.length > 0 ? (
                     <CatalogRow
                       title="My List"
