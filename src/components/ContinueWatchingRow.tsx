@@ -57,20 +57,23 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
 
   return (
     <section className="nf-row" aria-label="Continue Watching">
-      <h2 className="nf-row-title">Continue Watching</h2>
+      <div className="nf-row-header">
+        <h2 className="nf-row-title">Continue Watching</h2>
+      </div>
       <div className="nf-row-rail">
         {canPrev ? (
           <button
             type="button"
             className="nf-paddle prev"
             aria-label="Scroll Continue Watching left"
+            title="Scroll left"
             onClick={() => scrollByPage(-1)}
           >
-            <ChevronLeft size={28} />
+            <ChevronLeft size={26} />
           </button>
         ) : null}
 
-        <div ref={scrollerRef} className="nf-row-track" onScroll={updateScrollState}>
+        <div ref={scrollerRef} className="nf-row-track cw-track" onScroll={updateScrollState}>
           {entries.map(([key, progress]) => {
             const { movie } = progress;
             const hasTimedProgress = progress.duration > 0 && progress.currentTime > 0;
@@ -137,9 +140,10 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
             type="button"
             className="nf-paddle next"
             aria-label="Scroll Continue Watching right"
+            title="Scroll right"
             onClick={() => scrollByPage(1)}
           >
-            <ChevronRight size={28} />
+            <ChevronRight size={26} />
           </button>
         ) : null}
       </div>

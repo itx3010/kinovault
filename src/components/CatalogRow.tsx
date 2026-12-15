@@ -37,6 +37,12 @@ export function CatalogRow({
 
   useEffect(() => {
     updateScrollState();
+    const el = scrollerRef.current;
+    if (typeof ResizeObserver !== 'undefined' && el) {
+      const ro = new ResizeObserver(updateScrollState);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
     window.addEventListener('resize', updateScrollState);
     return () => window.removeEventListener('resize', updateScrollState);
   }, [movies.length, updateScrollState]);
@@ -54,7 +60,9 @@ export function CatalogRow({
 
   return (
     <section className="nf-row" aria-label={title}>
-      <h2 className="nf-row-title">{title}</h2>
+      <div className="nf-row-header">
+        <h2 className="nf-row-title">{title}</h2>
+      </div>
 
       <div className="nf-row-rail">
         {canPrev ? (
@@ -62,9 +70,10 @@ export function CatalogRow({
             type="button"
             className="nf-paddle prev"
             aria-label={`Scroll ${title} left`}
+            title="Scroll left"
             onClick={() => scrollByPage(-1)}
           >
-            <ChevronLeft size={28} />
+            <ChevronLeft size={26} />
           </button>
         ) : null}
 
@@ -94,9 +103,10 @@ export function CatalogRow({
             type="button"
             className="nf-paddle next"
             aria-label={`Scroll ${title} right`}
+            title="Scroll right"
             onClick={() => scrollByPage(1)}
           >
-            <ChevronRight size={28} />
+            <ChevronRight size={26} />
           </button>
         ) : null}
       </div>

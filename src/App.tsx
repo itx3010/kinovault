@@ -3,12 +3,14 @@ import {
   AlertCircle,
   Bookmark,
   Check,
+  Clock,
   Info,
   KeyRound,
   Play,
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Star,
   X
 } from 'lucide-react';
@@ -98,6 +100,15 @@ const NAV_ITEMS: { id: CatalogTab; label: string }[] = [
   { id: 'mylist', label: 'My List' }
 ];
 
+const HERO_ROTATE_MS = 8500;
+
+function formatRuntime(minutes: number | null | undefined): string | null {
+  if (!minutes || minutes <= 0) return null;
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
 function getRowsForTab(tab: CatalogTab): RowDefinition[] {
   if (tab === 'tv') {
     return [
@@ -167,6 +178,8 @@ export function App() {
   const [watchlist, setWatchlist] = useState<MovieSummary[]>(() => loadWatchlist());
   const [progressMap, setProgressMap] = useState<Record<string, WatchProgress>>(() => loadProgressMap());
   const [selectedMovie, setSelectedMovie] = useState<MovieSummary | null>(null);
+  const [modalFocusDetails, setModalFocusDetails] = useState(false);
+  const [heroPaused, setHeroPaused] = useState(false);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
@@ -174,12 +187,34 @@ export function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowsCacheRef = useRef<Map<CatalogTab, LoadedRow[]>>(new Map());
 
+  const openMovieModal = useCallback((movie: MovieSummary, focusDetails = false) => {
+    setModalFocusDetails(focusDetails);
+    setSelectedMovie(movie);
+  }, []);
+
+  const handleSelectMovie = useCallback(
+    (movie: MovieSummary) => {
+      openMovieModal(movie, false);
+    },
+    [openMovieModal]
+  );
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', 'dark');
   }, []);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
+    const locked = Boolean(selectedMovie) || settingsOpen;
+    if (!locked) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedMovie, settingsOpen]);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 18);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -362,6 +397,19 @@ export function App() {
   const showHero = !isSearching && !isGenreFiltered && tab !== 'mylist' && !rowsLoading && !rowsError && Boolean(heroMovie);
   const solidHeader = scrolled || isSearching || isGenreFiltered || tab === 'mylist' || !showHero;
 
+  useEffect(() => {
+    if (!showHero || heroCandidates.length <= 1 || heroPaused || selectedMovie || settingsOpen) return;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) return;
+
+    const timer = window.setInterval(() => {
+      setHeroIndex((prev) => (prev + 1) % heroCandidates.length);
+    }, HERO_ROTATE_MS);
+    return () => window.clearInterval(timer);
+  }, [showHero, heroCandidates.length, heroPaused, selectedMovie, settingsOpen]);
+
   const genreOptions = tab === 'tv' ? TV_GENRE_OPTIONS : MOVIE_GENRE_OPTIONS;
   const activeGenreLabel = genreOptions.find((g) => g.id === selectedGenre)?.label || '';
 
@@ -472,6 +520,7 @@ export function App() {
                 type="button"
                 className="nf-search-clear"
                 aria-label="Clear search"
+                title="Clear search"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={clearSearch}
               >
@@ -479,6 +528,16 @@ export function App() {
               </button>
             ) : null}
           </div>
+
+          <button
+            type="button"
+            className="nf-header-icon-btn"
+            aria-label="API and player settings"
+            title="API & Player Settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SlidersHorizontal size={18} />
+          </button>
         </div>
       </header>
 
@@ -540,7 +599,7 @@ export function App() {
                         movie={movie}
                         saved={savedKeys.has(key)}
                         progress={progressMap[key]}
-                        onSelect={setSelectedMovie}
+                        onSelect={handleSelectMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     );
@@ -589,7 +648,7 @@ export function App() {
                       movie={movie}
                       saved={savedKeys.has(key)}
                       progress={progressMap[key]}
-                      onSelect={setSelectedMovie}
+                      onSelect={handleSelectMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   );
@@ -642,7 +701,7 @@ export function App() {
                         movie={movie}
                         saved={savedKeys.has(key)}
                         progress={progressMap[key]}
-                        onSelect={setSelectedMovie}
+                        onSelect={handleSelectMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     );
@@ -685,13 +744,24 @@ export function App() {
 
             {rowsLoading ? (
               <div className="nf-loading-shell" aria-busy="true" aria-label="Loading catalog">
-                <div className="nf-hero-skeleton" />
+                <div className="nf-hero-skeleton">
+                  <div className="nf-hero-skeleton-inner">
+                    <div className="nf-skel-bar kicker" />
+                    <div className="nf-skel-bar title" />
+                    <div className="nf-skel-bar meta" />
+                    <div className="nf-skel-bar desc" />
+                    <div className="nf-skel-actions">
+                      <div className="nf-skel-btn" />
+                      <div className="nf-skel-btn secondary" />
+                    </div>
+                  </div>
+                </div>
                 <div className="nf-rows-stack">
                   {Array.from({ length: 3 }).map((_, rIdx) => (
                     <div key={rIdx} className="nf-row">
                       <div className="nf-row-title-skeleton" />
                       <div className="nf-row-track">
-                        {Array.from({ length: 6 }).map((__, cIdx) => (
+                        {Array.from({ length: 7 }).map((__, cIdx) => (
                           <div key={cIdx} className="nf-tile-skeleton" />
                         ))}
                       </div>
@@ -722,19 +792,39 @@ export function App() {
             ) : (
               <>
                 {showHero && heroMovie ? (
-                  <section className="nf-hero" aria-label="Featured title">
-                    {heroMovie.backdropUrl || heroMovie.posterUrl ? (
-                      <img
-                        src={heroMovie.backdropUrl || heroMovie.posterUrl || ''}
-                        alt=""
-                        aria-hidden="true"
-                        className="nf-hero-img"
-                      />
-                    ) : null}
+                  <section
+                    className="nf-hero"
+                    aria-label="Featured title"
+                    onMouseEnter={() => setHeroPaused(true)}
+                    onMouseLeave={() => setHeroPaused(false)}
+                    onFocusCapture={() => setHeroPaused(true)}
+                    onBlurCapture={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setHeroPaused(false);
+                      }
+                    }}
+                  >
+                    <div className="nf-hero-slides" aria-hidden="true">
+                      {heroCandidates.map((cand, idx) => {
+                        const imgSrc = cand.backdropUrl || cand.posterUrl;
+                        if (!imgSrc) return null;
+                        const isActive = idx === heroIndex;
+                        return (
+                          <img
+                            key={movieKey(cand)}
+                            src={imgSrc}
+                            alt=""
+                            loading={idx === 0 || isActive ? 'eager' : 'lazy'}
+                            decoding="async"
+                            className={`nf-hero-img${isActive ? ' is-active' : ''}`}
+                          />
+                        );
+                      })}
+                    </div>
                     <div className="nf-hero-scrim-left" />
                     <div className="nf-hero-scrim-bottom" />
 
-                    <div className="nf-hero-content">
+                    <div key={movieKey(heroMovie)} className="nf-hero-content">
                       <div className="nf-hero-kicker">
                         <span className="nf-k-mark">K</span>
                         <span>{heroMovie.mediaType === 'tv' ? 'SERIES' : 'FILM'}</span>
@@ -744,12 +834,20 @@ export function App() {
 
                       <div className="nf-hero-meta tabular">
                         {heroMovie.rating ? (
-                          <span className="nf-match">
-                            <Star size={14} fill="currentColor" />
+                          <span className="nf-hero-chip rating">
+                            <Star size={13} fill="currentColor" />
                             {heroMovie.rating.toFixed(1)}
                           </span>
                         ) : null}
-                        {heroMovie.year ? <span>{heroMovie.year}</span> : null}
+                        {heroMovie.year ? (
+                          <span className="nf-hero-chip">{heroMovie.year}</span>
+                        ) : null}
+                        {formatRuntime(heroMovie.runtimeMinutes) ? (
+                          <span className="nf-hero-chip">
+                            <Clock size={12} />
+                            {formatRuntime(heroMovie.runtimeMinutes)}
+                          </span>
+                        ) : null}
                         {heroMovie.genres.slice(0, 2).map((g) => (
                           <span key={g} className="nf-hero-genre">
                             {g}
@@ -763,22 +861,22 @@ export function App() {
                         <button
                           type="button"
                           className="nf-play-btn"
-                          onClick={() => setSelectedMovie(heroMovie)}
+                          onClick={() => openMovieModal(heroMovie, false)}
                         >
-                          <Play size={20} fill="currentColor" />
+                          <Play size={19} fill="currentColor" />
                           Play
                         </button>
                         <button
                           type="button"
                           className="nf-info-btn"
-                          onClick={() => setSelectedMovie(heroMovie)}
+                          onClick={() => openMovieModal(heroMovie, true)}
                         >
-                          <Info size={20} />
+                          <Info size={19} />
                           More Info
                         </button>
                         <button
                           type="button"
-                          className="nf-hero-circle"
+                          className={`nf-hero-circle${savedKeys.has(movieKey(heroMovie)) ? ' saved' : ''}`}
                           aria-label={
                             savedKeys.has(movieKey(heroMovie))
                               ? `Remove ${heroMovie.title} from My List`
@@ -803,9 +901,12 @@ export function App() {
                               role="tab"
                               aria-selected={idx === heroIndex}
                               aria-label={`Spotlight ${idx + 1}: ${cand.title}`}
+                              title={cand.title}
                               className="nf-hero-dot"
                               onClick={() => setHeroIndex(idx)}
-                            />
+                            >
+                              <span className="nf-hero-dot-bar" />
+                            </button>
                           ))}
                         </div>
                       ) : null}
@@ -820,7 +921,7 @@ export function App() {
                   {tab === 'home' ? (
                     <ContinueWatchingRow
                       progressMap={progressMap}
-                      onResume={setSelectedMovie}
+                      onResume={handleSelectMovie}
                       onRemove={handleRemoveProgress}
                     />
                   ) : null}
@@ -831,7 +932,7 @@ export function App() {
                       movies={watchlist}
                       savedKeys={savedKeys}
                       progressMap={progressMap}
-                      onSelect={setSelectedMovie}
+                      onSelect={handleSelectMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ) : null}
@@ -843,7 +944,7 @@ export function App() {
                         savedKeys={savedKeys}
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
-                        onSelect={setSelectedMovie}
+                        onSelect={handleSelectMovie}
                         onToggleSave={toggleWatchlist}
                       />
                       <Top10Row
@@ -851,7 +952,7 @@ export function App() {
                         savedKeys={savedKeys}
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
-                        onSelect={setSelectedMovie}
+                        onSelect={handleSelectMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     </div>
@@ -864,7 +965,7 @@ export function App() {
                       savedKeys={savedKeys}
                       progressMap={progressMap}
                       reloadSignal={reloadTick}
-                      onSelect={setSelectedMovie}
+                      onSelect={handleSelectMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ) : null}
@@ -876,7 +977,7 @@ export function App() {
                       savedKeys={savedKeys}
                       progressMap={progressMap}
                       reloadSignal={reloadTick}
-                      onSelect={setSelectedMovie}
+                      onSelect={handleSelectMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ) : null}
@@ -888,7 +989,7 @@ export function App() {
                         savedKeys={savedKeys}
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
-                        onSelect={setSelectedMovie}
+                        onSelect={handleSelectMovie}
                         onToggleSave={toggleWatchlist}
                       />
                       <Top10Row
@@ -896,7 +997,7 @@ export function App() {
                         savedKeys={savedKeys}
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
-                        onSelect={setSelectedMovie}
+                        onSelect={handleSelectMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     </div>
@@ -910,7 +1011,7 @@ export function App() {
                       savedKeys={savedKeys}
                       progressMap={progressMap}
                       variant={row.variant}
-                      onSelect={setSelectedMovie}
+                      onSelect={handleSelectMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ))}
@@ -933,11 +1034,15 @@ export function App() {
           movie={selectedMovie}
           saved={savedKeys.has(movieKey(selectedMovie))}
           savedProgress={progressMap[movieKey(selectedMovie)]}
-          onClose={() => setSelectedMovie(null)}
+          focusDetails={modalFocusDetails}
+          onClose={() => {
+            setSelectedMovie(null);
+            setModalFocusDetails(false);
+          }}
           onToggleSave={toggleWatchlist}
           onProgressUpdate={handleProgressUpdate}
           onRecordOpen={handleRecordOpen}
-          onSelectRelated={(related) => setSelectedMovie(related)}
+          onSelectRelated={(related) => openMovieModal(related, false)}
         />
       ) : null}
 

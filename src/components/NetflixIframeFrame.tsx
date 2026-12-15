@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
+  ChevronDown,
   EyeOff,
   Loader2,
   Maximize,
@@ -17,6 +18,7 @@ import {
   Server,
   ShieldCheck,
   ShieldOff,
+  Sparkles,
   Subtitles,
   Upload
 } from 'lucide-react';
@@ -33,12 +35,17 @@ const CAPTION_SIZES = [
 ] as const;
 
 type CaptionSizeId = (typeof CAPTION_SIZES)[number]['id'];
-type MenuName = 'subtitles' | 'shield' | null;
+type MenuName = 'servers' | 'subtitles' | 'clean' | null;
 
 interface LocalCaptionTrack {
   id: string;
   label: string;
   cues: CaptionCue[];
+}
+
+export interface ServerOptionItem {
+  key: string;
+  entry: ResolvedServerEntry;
 }
 
 interface NetflixIframeFrameProps {
@@ -49,11 +56,16 @@ interface NetflixIframeFrameProps {
   loading: boolean;
   error: string | null;
   activeServer: ResolvedServerEntry | null;
+  primaryServers: ServerOptionItem[];
+  backupServers: ServerOptionItem[];
+  selectedServerKey: string;
   serverCount: number;
   activeServerIndex: number;
   effectiveSandbox: boolean;
   onClose: () => void;
+  onSelectServer: (key: string) => void;
   onCycleSource: () => void;
+  onRetryPlayer?: () => void;
   onTogglePopupShield: () => void;
   onToggleSave: () => void;
   onToggleLightsOut: () => void;
@@ -67,11 +79,16 @@ export function NetflixIframeFrame({
   loading,
   error,
   activeServer,
+  primaryServers,
+  backupServers,
+  selectedServerKey,
   serverCount,
   activeServerIndex,
   effectiveSandbox,
   onClose,
+  onSelectServer,
   onCycleSource,
+  onRetryPlayer,
   onTogglePopupShield,
   onToggleSave,
   onToggleLightsOut
@@ -97,8 +114,10 @@ export function NetflixIframeFrame({
   const [captionRunning, setCaptionRunning] = useState(false);
 
   const { bridge, status, setStatus } = useFilterStatus();
+  const isElectron = Boolean(bridge);
+
   const liveFlagged = useLiveAutoBlur({
-    active: autoBlur && !loading && !error && Boolean(activeServer),
+    active: isElectron && autoBlur && !loading && !error && Boolean(activeServer),
     getTarget: () => stageRef.current,
     onError: (message) => {
       setAutoBlur(false);
@@ -152,6 +171,12 @@ export function NetflixIframeFrame({
     []
   );
 
+  const showToast = useCallback((message: string) => {
+    setSourceToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setSourceToast(null), 2200);
+  }, []);
+
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -181,13 +206,24 @@ export function NetflixIframeFrame({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [menu, onClose, toggleFullscreen]);
 
+  const handleSelectServer = (item: ServerOptionItem) => {
+    onSelectServer(item.key);
+    setMenu(null);
+    showToast(`Switched to ${item.entry.name}`);
+  };
+
   const handleCycleSource = () => {
     if (serverCount < 2) return;
     onCycleSource();
+    setMenu(null);
     const nextIndex = (activeServerIndex + 1) % serverCount;
-    setSourceToast(`Switched source (${nextIndex + 1}/${serverCount})`);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setSourceToast(null), 2200);
+    showToast(`Switched server (${nextIndex + 1}/${serverCount})`);
+  };
+
+  const handleToggleShield = () => {
+    const next = !effectiveSandbox;
+    onTogglePopupShield();
+    showToast(next ? 'Embed Sandbox enabled' : 'Embed Sandbox disabled');
   };
 
   const handleLocalCaptionFile = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -213,30 +249,165 @@ export function NetflixIframeFrame({
   );
   const captionText = activeCaptionId ? activeCueText(activeCues, captionTime) : '';
   const captionScale = CAPTION_SIZES.find((s) => s.id === captionSize)?.scale || 1;
-  const shieldActive = autoBlur || effectiveSandbox;
+  const shieldTooltip = effectiveSandbox
+    ? 'Popup Shield (Embed Sandbox): ON — blocks popup windows and redirects. Turn OFF if a server refuses to play.'
+    : 'Popup Shield (Embed Sandbox): OFF — embeds run unsandboxed. Turn ON to block popups and redirects.';
 
   return (
     <div ref={containerRef} className={`nfi${fullscreen ? ' fullscreen' : ''}`}>
       <div className="nfi-top" ref={menuAnchorRef}>
-        <button type="button" className="nfi-back" onClick={onClose} aria-label="Back (Escape)" title="Back (Esc)">
-          <ArrowLeft size={24} />
-        </button>
+        <div className="nfi-top-left">
+          <button
+            type="button"
+            className="nfi-back-btn"
+            onClick={onClose}
+            aria-label="Back to catalog (Escape)"
+            title="Back (Esc)"
+          >
+            <ArrowLeft size={18} />
+            <span className="nfi-back-label">Back</span>
+          </button>
 
-        <div className="nfp-title nfi-title">
-          <span className="nfp-title-name">{title}</span>
-          {episodeLabel ? <span className="nfp-title-ep tabular">{episodeLabel}</span> : null}
+          <div className="nfi-title">
+            <span className="nfp-title-name" title={title}>
+              {title}
+            </span>
+            {episodeLabel ? <span className="nfi-ep-badge tabular">{episodeLabel}</span> : null}
+          </div>
         </div>
 
         <div className="nfi-actions">
+          <div className="nfp-menu-anchor">
+            <button
+              type="button"
+              className={`nfi-control-pill nfi-server-btn${menu === 'servers' ? ' open' : ''}`}
+              onClick={() => setMenu((m) => (m === 'servers' ? null : 'servers'))}
+              disabled={serverCount === 0}
+              aria-haspopup="menu"
+              aria-expanded={menu === 'servers'}
+              aria-label={`Select streaming server. Current: ${activeServer?.name || 'None'}`}
+              title="Choose streaming server"
+            >
+              <Server size={14} />
+              <span className="nfi-server-name">{activeServer?.name || 'Servers'}</span>
+              <ChevronDown size={13} className="nfi-chevron" />
+            </button>
+
+            {menu === 'servers' ? (
+              <div className="nfp-menu nfi-menu nfi-server-menu" role="menu" aria-label="Streaming servers">
+                {primaryServers.length > 0 ? (
+                  <>
+                    <div className="nfp-menu-label">Primary servers</div>
+                    {primaryServers.map((item) => {
+                      const active = item.key === selectedServerKey;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          className="nfp-menu-item"
+                          onClick={() => handleSelectServer(item)}
+                        >
+                          <span>{item.entry.name}</span>
+                          {active ? <Check size={15} /> : null}
+                        </button>
+                      );
+                    })}
+                  </>
+                ) : null}
+
+                {backupServers.length > 0 ? (
+                  <>
+                    <div className="nfp-menu-label">Backup servers</div>
+                    {backupServers.map((item) => {
+                      const active = item.key === selectedServerKey;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          className="nfp-menu-item"
+                          onClick={() => handleSelectServer(item)}
+                        >
+                          <span>{item.entry.name}</span>
+                          {active ? <Check size={15} /> : null}
+                        </button>
+                      );
+                    })}
+                  </>
+                ) : null}
+
+                {serverCount > 1 ? (
+                  <button type="button" className="nfp-menu-item load" onClick={handleCycleSource}>
+                    <span>Try next server</span>
+                    <RefreshCw size={14} />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
           <button
             type="button"
-            className={`nfp-pill nfi-pill${blurred ? ' on' : ''}`}
+            className={`nfi-control-pill nfi-shield-btn ${effectiveSandbox ? 'on' : 'off'}`}
+            onClick={handleToggleShield}
+            aria-pressed={effectiveSandbox}
+            aria-label={`Popup Shield Embed Sandbox: ${effectiveSandbox ? 'On' : 'Off'}`}
+            title={shieldTooltip}
+          >
+            {effectiveSandbox ? <ShieldCheck size={15} /> : <ShieldOff size={15} />}
+            <span className="nfi-shield-label">Embed Sandbox</span>
+            <span className="nfi-shield-state">{effectiveSandbox ? 'ON' : 'OFF'}</span>
+          </button>
+
+          {isElectron ? (
+            <div className="nfp-menu-anchor">
+              <button
+                type="button"
+                className={`nfi-control-pill nfi-clean-btn${autoBlur ? ' active' : ''}`}
+                onClick={() => setMenu((m) => (m === 'clean' ? null : 'clean'))}
+                aria-haspopup="menu"
+                aria-expanded={menu === 'clean'}
+                aria-label="Clean Mode scanner"
+                title="Clean Mode (Desktop)"
+              >
+                <Sparkles size={14} />
+                <span className="nfi-clean-label">Clean Mode</span>
+              </button>
+              {menu === 'clean' ? (
+                <div className="nfp-menu nfp-filter-menu nfi-menu" role="menu" aria-label="Clean Mode scanner">
+                  <div className="nfp-menu-label">Clean Mode scanner</div>
+                  <div className={`nfp-filter-status ${status.state}`}>{status.message}</div>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={autoBlur}
+                    className="nfp-menu-item"
+                    disabled={!status.available}
+                    onClick={() => setAutoBlur((v) => !v)}
+                  >
+                    <span>
+                      Live Auto-Blur
+                      <small>Scans the player box every 0.4s</small>
+                    </span>
+                    {autoBlur ? <Check size={16} /> : null}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            className={`nfi-icon${blurred ? ' active' : ''}`}
             onClick={() => setBlurred((v) => !v)}
             aria-pressed={blurred}
-            title="Blur scene (H)"
+            aria-label={blurred ? 'Reveal blurred scene (H)' : 'Blur scene (H)'}
+            title={blurred ? 'Reveal scene (H)' : 'Blur scene (H)'}
           >
-            <EyeOff size={16} />
-            <span>Blur</span>
+            <EyeOff size={18} />
           </button>
 
           <div className="nfp-menu-anchor">
@@ -249,7 +420,7 @@ export function NetflixIframeFrame({
               aria-label="Custom subtitles"
               title="Subtitles (.srt / .vtt)"
             >
-              <Subtitles size={20} />
+              <Subtitles size={18} />
             </button>
             {menu === 'subtitles' ? (
               <div className="nfp-menu nfi-menu" role="menu" aria-label="Custom subtitles">
@@ -310,6 +481,7 @@ export function NetflixIframeFrame({
                       <button
                         type="button"
                         onClick={() => setCaptionRunning((r) => !r)}
+                        aria-label={captionRunning ? 'Pause subtitle clock' : 'Start subtitle clock'}
                         title={captionRunning ? 'Pause subtitle clock' : 'Start subtitle clock'}
                       >
                         {captionRunning ? <Pause size={14} /> : <Play size={14} />}
@@ -326,7 +498,12 @@ export function NetflixIframeFrame({
                       <button type="button" onClick={() => shiftCaptionTime(5)}>
                         +5s
                       </button>
-                      <button type="button" onClick={() => setCaptionTime(0)} title="Reset to 0:00">
+                      <button
+                        type="button"
+                        onClick={() => setCaptionTime(0)}
+                        aria-label="Reset subtitle clock"
+                        title="Reset to 0:00"
+                      >
                         <RotateCcw size={13} />
                       </button>
                     </div>
@@ -365,72 +542,9 @@ export function NetflixIframeFrame({
             ) : null}
           </div>
 
-          <div className="nfp-menu-anchor">
-            <button
-              type="button"
-              className={`nfi-icon${shieldActive ? ' active' : ''}`}
-              onClick={() => setMenu((m) => (m === 'shield' ? null : 'shield'))}
-              aria-haspopup="menu"
-              aria-expanded={menu === 'shield'}
-              aria-label="Shield and Clean Mode"
-              title="Shield / Clean Mode"
-            >
-              {shieldActive ? <ShieldCheck size={20} /> : <ShieldOff size={20} />}
-            </button>
-            {menu === 'shield' ? (
-              <div className="nfp-menu nfp-filter-menu nfi-menu" role="menu" aria-label="Shield and Clean Mode">
-                <div className="nfp-menu-label">Clean Mode scanner</div>
-                <div className={`nfp-filter-status ${status.state}`}>{status.message}</div>
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={autoBlur}
-                  className="nfp-menu-item"
-                  disabled={!status.available}
-                  onClick={() => setAutoBlur((v) => !v)}
-                >
-                  <span>
-                    Live Auto-Blur
-                    <small>Scans the player box every 0.4s in Electron</small>
-                  </span>
-                  {autoBlur ? <Check size={16} /> : null}
-                </button>
-                <div className="nfp-menu-label">Embed sandbox</div>
-                <button
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={effectiveSandbox}
-                  className="nfp-menu-item"
-                  onClick={onTogglePopupShield}
-                >
-                  <span>
-                    Popup Shield
-                    <small>{effectiveSandbox ? 'Sandbox active' : 'Sandbox disabled'}</small>
-                  </span>
-                  {effectiveSandbox ? <Check size={16} /> : null}
-                </button>
-              </div>
-            ) : null}
-          </div>
-
           <button
             type="button"
-            className="nfi-icon"
-            onClick={handleCycleSource}
-            disabled={serverCount < 2}
-            aria-label="Switch source"
-            title={
-              activeServer
-                ? `Switch source (${activeServerIndex + 1}/${Math.max(1, serverCount)} · ${activeServer.name})`
-                : 'Switch source'
-            }
-          >
-            <RefreshCw size={18} />
-          </button>
-
-          <button
-            type="button"
-            className="nfi-icon"
+            className={`nfi-icon${lightsOut ? ' active' : ''}`}
             onClick={onToggleLightsOut}
             aria-pressed={lightsOut}
             aria-label={lightsOut ? 'Turn theater lights up' : 'Dim theater lights'}
@@ -441,10 +555,10 @@ export function NetflixIframeFrame({
 
           <button
             type="button"
-            className="nfi-icon"
+            className={`nfi-icon${saved ? ' active' : ''}`}
             onClick={onToggleSave}
             aria-pressed={saved}
-            aria-label={saved ? 'Remove from watchlist' : 'Add to watchlist'}
+            aria-label={saved ? 'Remove from My List' : 'Add to My List'}
             title={saved ? 'Saved in My List' : 'Add to My List'}
           >
             <Bookmark size={18} fill={saved ? 'currentColor' : 'none'} />
@@ -457,7 +571,7 @@ export function NetflixIframeFrame({
             aria-label={fullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
             title={fullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
           >
-            {fullscreen ? <Minimize size={19} /> : <Maximize size={19} />}
+            {fullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
           </button>
         </div>
       </div>
@@ -469,9 +583,15 @@ export function NetflixIframeFrame({
             <div>Starting playback...</div>
           </div>
         ) : error ? (
-          <div className="player-placeholder">
+          <div className="player-placeholder" role="alert">
             <AlertCircle size={28} />
             <div>{error}</div>
+            {onRetryPlayer ? (
+              <button type="button" className="nf-ghost-btn" onClick={onRetryPlayer}>
+                <RefreshCw size={14} />
+                Retry servers
+              </button>
+            ) : null}
           </div>
         ) : activeServer ? (
           <iframe
@@ -530,7 +650,6 @@ export function NetflixIframeFrame({
         {sourceToast ? (
           <div className="nfi-source-toast" role="status">
             {sourceToast}
-            {activeServer ? ` · ${activeServer.name}` : ''}
           </div>
         ) : null}
       </div>

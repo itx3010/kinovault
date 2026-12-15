@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, Loader2, Server, X } from 'lucide-react';
 import {
   hasStaticTmdbOverride,
@@ -27,6 +27,17 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
   const [serversJson, setServersJson] = useState(initialPlayer.serversJson);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [playerSuccess, setPlayerSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

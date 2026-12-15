@@ -90,7 +90,7 @@ export function MovieCard({ movie, saved, progress, rank, onSelect, onToggleSave
         className="nf-tile-media"
         role="button"
         tabIndex={0}
-        aria-label={`Play ${movie.title}`}
+        aria-label={`${movie.title}${movie.year ? ` (${movie.year})` : ''}${movie.rating ? `, rated ${movie.rating.toFixed(1)}` : ''}`}
         onClick={() => onSelect(movie)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -100,11 +100,21 @@ export function MovieCard({ movie, saved, progress, rank, onSelect, onToggleSave
         }}
       >
         <PosterImage
-          src={movie.backdropUrl || movie.posterUrl}
+          src={movie.posterUrl || movie.backdropUrl}
           title={movie.title}
           year={movie.year}
           className="nf-tile-img"
         />
+
+        <div className="nf-tile-top-bar" aria-hidden="true">
+          <span className="nf-type-pill">{isTv ? 'TV' : 'HD'}</span>
+          {movie.rating ? (
+            <span className="nf-rating-pill tabular">
+              <Star size={10} fill="currentColor" />
+              {movie.rating.toFixed(1)}
+            </span>
+          ) : null}
+        </div>
 
         <div className="nf-tile-scrim" />
 
@@ -113,14 +123,8 @@ export function MovieCard({ movie, saved, progress, rank, onSelect, onToggleSave
             {movie.title}
           </div>
           <div className="nf-tile-meta tabular">
-            {movie.rating ? (
-              <span className="nf-match">
-                <Star size={11} fill="currentColor" />
-                {movie.rating.toFixed(1)}
-              </span>
-            ) : null}
             {movie.year ? <span>{movie.year}</span> : null}
-            <span className="nf-type-tag">{isTv ? 'TV' : 'HD'}</span>
+            {movie.genres[0] ? <span className="nf-tile-genre">{movie.genres[0]}</span> : null}
           </div>
         </div>
 
@@ -143,7 +147,7 @@ export function MovieCard({ movie, saved, progress, rank, onSelect, onToggleSave
               className="nf-circle-btn"
               aria-label={saved ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
               aria-pressed={saved}
-              title={saved ? 'Remove from My List' : 'Add to My List'}
+              title={saved ? 'In My List' : 'Add to My List'}
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleSave(movie);
@@ -166,8 +170,13 @@ export function MovieCard({ movie, saved, progress, rank, onSelect, onToggleSave
             ) : null}
             {movie.year ? <span>{movie.year}</span> : null}
             <span className="nf-type-tag">{isTv ? 'Series' : 'Film'}</span>
-            {movie.genres[0] ? <span className="nf-tile-genre">{movie.genres[0]}</span> : null}
           </div>
+
+          {movie.genres.length > 0 ? (
+            <div className="nf-tile-genres" title={movie.genres.slice(0, 2).join(' · ')}>
+              {movie.genres.slice(0, 2).join(' · ')}
+            </div>
+          ) : null}
         </div>
 
         {pct > 0 ? (
