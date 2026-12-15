@@ -25,7 +25,7 @@ import {
 } from './releases.mjs';
 import { resolvePlayerServers } from './servers.mjs';
 
-const DIST_DIR = join(process.cwd(), 'dist');
+const DIST_DIR = process.env.KINOVAULT_DIST_DIR || join(process.cwd(), 'dist');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

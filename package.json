@@ -3,24 +3,61 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev:api": "node server/index.mjs",
     "dev:web": "vite",
     "dev": "node server/dev.mjs",
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.mjs",
-    "test": "node --test tests/api.test.mjs tests/captions.test.mjs"
+    "test": "node --test tests/api.test.mjs tests/captions.test.mjs",
+    "electron:dev": "npm run build && electron .",
+    "electron:build": "npm run build && electron-builder --win"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
+    "onnxruntime-node": "^1.31.1",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/react": "^19.1.4",
     "@types/react-dom": "^19.1.5",
     "@vitejs/plugin-react": "^4.5.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
+  },
+  "build": {
+    "appId": "com.itx3010.kinovault",
+    "productName": "KinoVault",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "server/**/*.mjs",
+      "electron/*.cjs",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**/*",
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*"
+    ],
+    "extraResources": [
+      {
+        "filter": [
+          "**/*"
+        ],
+        "from": "electron/models/",
+        "to": "models"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    }
   }
 }
