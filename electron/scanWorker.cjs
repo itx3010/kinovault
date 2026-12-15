@@ -3,6 +3,8 @@ const fs = require('node:fs');
 
 const INPUT_SIZE = 320;
 const SCORE_THRESHOLD = 0.45;
+const NUDENET_CLASS_COUNT = 18;
+const NUDENET_EXPLICIT_CLASSES = [2, 3, 4, 6, 14];
 
 let sessionPromise = null;
 let ort = null;
@@ -46,17 +48,23 @@ async function toTensor(png) {
 function maxClassScore(output) {
   const [, channels, anchors] = output.dims;
   const values = output.data;
+  const transposed = channels > anchors;
+  const classCount = (transposed ? anchors : channels) - 4;
+  const classIndices =
+    classCount === NUDENET_CLASS_COUNT
+      ? NUDENET_EXPLICIT_CLASSES
+      : Array.from({ length: Math.max(0, classCount) }, (_, idx) => idx);
   let best = 0;
-  if (channels > anchors) {
+  if (transposed) {
     const rows = channels;
     const cols = anchors;
     for (let r = 0; r < rows; r += 1) {
-      for (let c = 4; c < cols; c += 1) best = Math.max(best, values[r * cols + c]);
+      for (const cls of classIndices) best = Math.max(best, values[r * cols + 4 + cls]);
     }
     return best;
   }
-  for (let c = 4; c < channels; c += 1) {
-    const offset = c * anchors;
+  for (const cls of classIndices) {
+    const offset = (4 + cls) * anchors;
     for (let a = 0; a < anchors; a += 1) best = Math.max(best, values[offset + a]);
   }
   return best;
