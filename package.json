@@ -9,7 +9,7 @@
     "dev": "node server/dev.mjs",
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.mjs",
-    "test": "node --test tests/api.test.mjs"
+    "test": "node --test tests/api.test.mjs tests/captions.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

@@ -8,10 +8,9 @@ import {
   ExternalLink,
   Film,
   Loader2,
-  Maximize2,
   Moon,
+  Play,
   RotateCcw,
-  RotateCw,
   Server,
   Settings,
   ShieldCheck,
@@ -33,6 +32,8 @@ import type {
   ResolvedServerEntry,
   WatchProgress
 } from '../types';
+import { formatClock } from '../captions';
+import { NetflixPlayer } from './NetflixPlayer';
 import { PosterImage } from './PosterImage';
 
 interface TheaterModalProps {
@@ -45,25 +46,14 @@ interface TheaterModalProps {
   onSelectRelated: (movie: MovieSummary) => void;
 }
 
-const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 const IFRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-pointer-lock';
+const RESUME_MIN_SECONDS = 10;
 
 function formatDuration(minutes: number | null): string {
   if (!minutes || minutes <= 0) return 'Feature length';
   const hrs = Math.floor(minutes / 60);
   const mins = minutes % 60;
   return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
-}
-
-function formatClock(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const hrs = Math.floor(s / 3600);
-  const mins = Math.floor((s % 3600) / 60);
-  const rem = s % 60;
-  if (hrs > 0) {
-    return `${hrs}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-  }
-  return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
 export function TheaterModal({
@@ -82,11 +72,9 @@ export function TheaterModal({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [streamIndex, setStreamIndex] = useState(0);
-  const [streamError, setStreamError] = useState<string | null>(null);
-  const [speed, setSpeed] = useState(1);
   const [lightsOut, setLightsOut] = useState(false);
-  const [resumedFrom, setResumedFrom] = useState<number | null>(null);
+  const [playerOpen, setPlayerOpen] = useState(true);
+  const [playerStartAt, setPlayerStartAt] = useState(0);
 
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
@@ -97,26 +85,23 @@ export function TheaterModal({
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [selectedServerKey, setSelectedServerKey] = useState<string>('primary:0');
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const sourceMenuRef = useRef<HTMLDivElement | null>(null);
-  const hasRestoredPositionRef = useRef(false);
-  const lastSavedAtRef = useRef(0);
+  const savedProgressRef = useRef(savedProgress);
+  savedProgressRef.current = savedProgress;
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
     setDetail(null);
-    setStreamIndex(0);
-    setStreamError(null);
-    setSpeed(1);
-    setResumedFrom(null);
+    setPlayerOpen(true);
+    const resumeAt = savedProgressRef.current?.currentTime || 0;
+    setPlayerStartAt(resumeAt >= RESUME_MIN_SECONDS ? resumeAt : 0);
     setSeason(1);
     setEpisode(1);
     setSourceMenuOpen(false);
     setShieldOverrides({});
     setSelectedServerKey('primary:0');
-    hasRestoredPositionRef.current = false;
 
     const loader =
       movie.source === 'archive'
@@ -186,7 +171,15 @@ export function TheaterModal({
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, [sourceMenuOpen]);
 
+  const activeMovie = detail || movie;
+  const streams = detail?.streams || [];
+  const activeStream = streams[0] || null;
+  const youtubeKey = detail?.youtubeKey || null;
+  const hasNativeStream = !isTmdb && !loading && !error && streams.length > 0;
+  const nativePlayerVisible = hasNativeStream && playerOpen;
+
   useEffect(() => {
+    if (nativePlayerVisible) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -195,51 +188,12 @@ export function TheaterModal({
           return;
         }
         onClose();
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName)) return;
-
-      const video = videoRef.current;
-      if (!video) return;
-
-      if (e.code === 'Space' || e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (video.paused) video.play().catch(() => undefined);
-        else video.pause();
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 15);
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        video.currentTime = Math.max(0, video.currentTime - 15);
-      } else if (e.key.toLowerCase() === 'm') {
-        e.preventDefault();
-        video.muted = !video.muted;
-      } else if (e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => undefined);
-        } else {
-          video.requestFullscreen?.().catch(() => undefined);
-        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, sourceMenuOpen]);
-
-  useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = speed;
-    }
-  }, [speed, streamIndex]);
-
-  const activeMovie = detail || movie;
-  const streams = detail?.streams || [];
-  const activeStream = streams[streamIndex] || null;
-  const youtubeKey = detail?.youtubeKey || null;
+  }, [nativePlayerVisible, onClose, sourceMenuOpen]);
 
   const activeServer: ResolvedServerEntry | null = useMemo(() => {
     if (!resolvedPlayer) return null;
@@ -269,65 +223,19 @@ export function TheaterModal({
   const totalSeasons = detail?.numberOfSeasons || detail?.seasons?.length || 99;
   const maxEpisodes = currentSeasonMeta?.episodeCount || 999;
 
-  const handleVideoLoadedMetadata = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.playbackRate = speed;
-    if (
-      !hasRestoredPositionRef.current &&
-      savedProgress &&
-      savedProgress.currentTime >= 10 &&
-      video.duration > 30 &&
-      savedProgress.currentTime < video.duration - 15
-    ) {
-      hasRestoredPositionRef.current = true;
-      video.currentTime = savedProgress.currentTime;
-      setResumedFrom(savedProgress.currentTime);
-    }
+  const openPlayer = (startAt: number) => {
+    setPlayerStartAt(startAt);
+    setPlayerOpen(true);
   };
 
-  const handleVideoTimeUpdate = () => {
-    const video = videoRef.current;
-    if (!video || !video.duration || Number.isNaN(video.duration)) return;
-    const now = Date.now();
-    if (now - lastSavedAtRef.current >= 4000) {
-      lastSavedAtRef.current = now;
-      onProgressUpdate(movie, video.currentTime, video.duration);
-    }
-  };
+  useEffect(() => {
+    if (playerOpen) return;
+    const resumeAt = savedProgress?.currentTime || 0;
+    setPlayerStartAt(resumeAt >= RESUME_MIN_SECONDS ? resumeAt : 0);
+  }, [playerOpen, savedProgress]);
 
-  const handleVideoError = () => {
-    if (streamIndex + 1 < streams.length) {
-      setStreamIndex((prev) => prev + 1);
-      setStreamError(null);
-      return;
-    }
-    setStreamError('This browser could not decode the selected stream. Try another stream quality or open the source archive page.');
-  };
-
-  const seekBy = (deltaSeconds: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.currentTime = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + deltaSeconds));
-  };
-
-  const restartFromBeginning = () => {
-    const video = videoRef.current;
-    if (video) {
-      video.currentTime = 0;
-      video.play().catch(() => undefined);
-    }
-    setResumedFrom(null);
-  };
-
-  const requestFullscreen = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => undefined);
-    } else {
-      video.requestFullscreen?.().catch(() => undefined);
-    }
+  const handlePlayerProgress = (currentTime: number, duration: number) => {
+    onProgressUpdate(movie, currentTime, duration);
   };
 
   const togglePopupShield = () => {
@@ -559,33 +467,34 @@ export function TheaterModal({
                 </a>
               ) : null}
             </div>
-          ) : activeStream && !streamError ? (
-            <video
-              key={activeStream.url}
-              ref={videoRef}
-              className="player-video"
-              src={activeStream.url}
-              poster={activeMovie.backdropUrl || activeMovie.posterUrl || undefined}
-              controls
-              autoPlay
-              playsInline
-              preload="metadata"
-              onLoadedMetadata={handleVideoLoadedMetadata}
-              onTimeUpdate={handleVideoTimeUpdate}
-              onPause={handleVideoTimeUpdate}
-              onError={handleVideoError}
-            >
-              {(detail?.subtitles || []).map((track, idx) => (
-                <track
-                  key={track.url}
-                  kind="subtitles"
-                  src={track.url}
-                  srcLang={track.lang}
-                  label={track.label}
-                  default={idx === 0}
-                />
-              ))}
-            </video>
+          ) : activeStream ? (
+            <div className="player-launch">
+              <PosterImage
+                src={activeMovie.backdropUrl || activeMovie.posterUrl}
+                title={activeMovie.title}
+                year={activeMovie.year}
+                className="player-launch-art"
+              />
+              <div className="player-launch-actions">
+                {playerStartAt >= RESUME_MIN_SECONDS ? (
+                  <>
+                    <button type="button" className="btn btn-primary" onClick={() => openPlayer(playerStartAt)}>
+                      <Play size={18} fill="currentColor" />
+                      Resume from {formatClock(playerStartAt)}
+                    </button>
+                    <button type="button" className="btn btn-secondary" onClick={() => openPlayer(0)}>
+                      <RotateCcw size={16} />
+                      Start over
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-primary" onClick={() => openPlayer(0)}>
+                    <Play size={18} fill="currentColor" />
+                    Play
+                  </button>
+                )}
+              </div>
+            </div>
           ) : youtubeKey ? (
             <iframe
               className="player-iframe"
@@ -598,10 +507,9 @@ export function TheaterModal({
             <div className="player-placeholder">
               <Film size={28} />
               <div>
-                {streamError ||
-                  (movie.source === 'imdb'
-                    ? 'Copyrighted theatrical release — open IMDb or legal streaming platforms to watch.'
-                    : 'No browser-playable stream was found for this title.')}
+                {movie.source === 'imdb'
+                  ? 'Copyrighted theatrical release — open IMDb or legal streaming platforms to watch.'
+                  : 'No browser-playable stream was found for this title.'}
               </div>
               {activeMovie.externalUrl ? (
                 <a
@@ -618,64 +526,18 @@ export function TheaterModal({
           )}
         </div>
 
-        {resumedFrom !== null ? (
-          <div className="resume-banner">
-            <span className="tabular">Resumed where you left off ({formatClock(resumedFrom)})</span>
-            <button type="button" className="mini-btn" onClick={restartFromBeginning}>
-              Start from 0:00
-            </button>
-          </div>
-        ) : null}
-
-        {!isTmdb && activeStream && !loading && !error ? (
-          <div className="player-controls-bar">
-            <div className="controls-group">
-              <button type="button" className="mini-btn" onClick={() => seekBy(-15)} title="Back 15 seconds (Left arrow)">
-                <RotateCcw size={13} />
-                -15s
-              </button>
-              <button type="button" className="mini-btn" onClick={() => seekBy(15)} title="Forward 15 seconds (Right arrow)">
-                <RotateCw size={13} />
-                +15s
-              </button>
-              <button type="button" className="mini-btn" onClick={requestFullscreen} title="Fullscreen (F)">
-                <Maximize2 size={13} />
-                Fullscreen
-              </button>
-              <select
-                aria-label="Playback speed"
-                className="sort-select tabular"
-                value={speed}
-                onChange={(e) => setSpeed(Number(e.target.value))}
-              >
-                {SPEEDS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}x speed
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="controls-group">
-              {streams.length > 1
-                ? streams.map((stream, idx) => (
-                    <button
-                      key={stream.url}
-                      type="button"
-                      className="mini-btn"
-                      aria-pressed={idx === streamIndex}
-                      onClick={() => {
-                        setStreamIndex(idx);
-                        setStreamError(null);
-                      }}
-                    >
-                      {stream.label}
-                    </button>
-                  ))
-                : null}
-              <span className="shortcut-hint">Space play · ←/→ 15s · F full · M mute</span>
-            </div>
-          </div>
+        {nativePlayerVisible ? (
+          <NetflixPlayer
+            key={`${movie.source}:${movie.id}:${playerStartAt}`}
+            title={activeMovie.title}
+            episodeLabel={activeMovie.year ? String(activeMovie.year) : null}
+            streams={streams}
+            subtitles={detail?.subtitles || []}
+            poster={activeMovie.backdropUrl || activeMovie.posterUrl}
+            startAt={playerStartAt}
+            onProgress={handlePlayerProgress}
+            onClose={() => setPlayerOpen(false)}
+          />
         ) : null}
 
         {isTmdb && mediaType === 'tv' ? (
