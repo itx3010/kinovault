@@ -22,8 +22,8 @@ export function useFilterStatus() {
   useEffect(() => {
     if (!bridge) return;
     let alive = true;
-    bridge
-      .filterStatus()
+    const checkStatus = bridge.getModelStatus || bridge.filterStatus;
+    checkStatus()
       .then((next) => alive && setStatus(next))
       .catch((err: Error) => alive && setStatus({ available: false, state: 'error', message: err.message }));
     return () => {
@@ -62,7 +62,8 @@ export function useLiveAutoBlur({ active, getTarget, onError }: LiveAutoBlurOpti
       if (!rect) return;
       inflightRef.current = true;
       try {
-        const result = await bridge.scanRect(rect);
+        const scan = bridge.captureAndScan || bridge.scanRect;
+        const result = await scan(rect);
         const now = Date.now();
         if (result.flagged) {
           lastHitRef.current = now;

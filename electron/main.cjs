@@ -1,4 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session } = require('electron');
+const { ElectronBlocker } = require('@ghostery/adblocker-electron');
+const fetch = require('cross-fetch');
 const { Worker } = require('node:worker_threads');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -42,6 +44,15 @@ async function startApiServer() {
     apiServer.listen(0, '127.0.0.1', resolve);
   });
   return `http://127.0.0.1:${apiServer.address().port}`;
+}
+
+async function enablePrivacyBlocker() {
+  try {
+    const blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch);
+    blocker.enableBlockingInSession(session.defaultSession);
+  } catch {
+    return;
+  }
 }
 
 function rejectPendingScans(message) {
@@ -104,14 +115,20 @@ function registerIpc() {
   ipcMain.handle('filter:status', async () => {
     const file = modelPath();
     if (!fs.existsSync(file)) {
-      return { available: false, state: 'missing', message: `Model not found. Place ${MODEL_FILE} in electron/models/.` };
+      return {
+        available: false,
+        state: 'missing',
+        message: `Model not found. Place ${MODEL_FILE} in electron/models/.`
+      };
     }
-    try {
-      const result = await runWorkerTask({ type: 'load' });
-      return { available: true, state: 'ready', message: result.message };
-    } catch (err) {
-      return { available: false, state: 'error', message: scanWorkerError || err.message };
+    if (scanWorkerError) {
+      return { available: false, state: 'error', message: scanWorkerError };
     }
+    return {
+      available: true,
+      state: 'ready',
+      message: 'Content filter ready (loads model on demand).'
+    };
   });
 
   ipcMain.handle('filter:scan-rect', async (event, rawRect) => {
@@ -123,6 +140,13 @@ function registerIpc() {
     const image = await win.webContents.capturePage(rect);
     const png = image.toPNG();
     return runWorkerTask({ type: 'scan', png });
+  });
+
+  ipcMain.handle('audio:set-muted', async (event, muted) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) return false;
+    win.webContents.setAudioMuted(Boolean(muted));
+    return win.webContents.isAudioMuted();
   });
 
   ipcMain.handle('skips:save', async (event, json) => {
@@ -141,7 +165,20 @@ function registerIpc() {
 }
 
 async function createWindow() {
-  const startUrl = process.env.ELECTRON_START_URL || (await startApiServer());
+  const devUrl = process.env.ELECTRON_START_URL || '';
+  const distIndex = path.join(APP_ROOT, 'dist', 'index.html');
+  let startUrl = devUrl;
+  let loadLocalFile = false;
+
+  if (!startUrl) {
+    try {
+      startUrl = await startApiServer();
+    } catch {
+      loadLocalFile = true;
+      startUrl = pathToFileURL(distIndex).href;
+    }
+  }
+
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -158,19 +195,21 @@ async function createWindow() {
     }
   });
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//i.test(url)) shell.openExternal(url).catch(() => undefined);
-    return { action: 'deny' };
-  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(startUrl)) event.preventDefault();
   });
 
-  await mainWindow.loadURL(startUrl);
+  if (loadLocalFile) {
+    await mainWindow.loadFile(distIndex);
+  } else {
+    await mainWindow.loadURL(startUrl);
+  }
 }
 
 app.whenReady().then(async () => {
+  await enablePrivacyBlocker();
   registerIpc();
   await createWindow();
   app.on('activate', () => {

@@ -96,7 +96,7 @@ export function NetflixIframeFrame({
   const [captionTime, setCaptionTime] = useState(0);
   const [captionRunning, setCaptionRunning] = useState(false);
 
-  const { status, setStatus } = useFilterStatus();
+  const { bridge, status, setStatus } = useFilterStatus();
   const liveFlagged = useLiveAutoBlur({
     active: autoBlur && !loading && !error && Boolean(activeServer),
     getTarget: () => stageRef.current,
@@ -107,6 +107,14 @@ export function NetflixIframeFrame({
   });
 
   const showBlur = blurred || liveFlagged;
+
+  useEffect(() => {
+    if (!bridge?.setMuted) return;
+    bridge.setMuted(showBlur).catch(() => undefined);
+    return () => {
+      if (showBlur) bridge.setMuted?.(false).catch(() => undefined);
+    };
+  }, [bridge, showBlur]);
 
   useEffect(() => {
     const onFullscreenChange = () => setFullscreen(document.fullscreenElement === containerRef.current);
@@ -490,7 +498,13 @@ export function NetflixIframeFrame({
           <div className="nfi-blur-veil" aria-live="polite">
             <div className="nfi-blur-chip">
               <EyeOff size={16} />
-              <span>{liveFlagged && !blurred ? 'Auto-blurred by Clean Mode' : 'Scene blurred · Press H to reveal'}</span>
+              <span>
+                {liveFlagged && !blurred
+                  ? bridge
+                    ? 'Auto-blurred & muted by Clean Mode'
+                    : 'Auto-blurred by Clean Mode'
+                  : 'Scene blurred · Press H to reveal'}
+              </span>
               {blurred ? (
                 <button type="button" onClick={() => setBlurred(false)}>
                   Reveal

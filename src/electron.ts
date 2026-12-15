@@ -19,8 +19,11 @@ export interface ScanResult {
 interface ElectronBridge {
   isElectron: true;
   platform: string;
+  getModelStatus: () => Promise<FilterStatus>;
+  captureAndScan: (rect: CaptureRect) => Promise<ScanResult>;
   filterStatus: () => Promise<FilterStatus>;
   scanRect: (rect: CaptureRect) => Promise<ScanResult>;
+  setMuted?: (muted: boolean) => Promise<boolean>;
   saveSkips: (json: string) => Promise<{ saved: boolean; filePath?: string }>;
 }
 
