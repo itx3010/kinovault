@@ -552,8 +552,11 @@ button {
 }
 
 .nf-row-track.top10 {
-  grid-auto-columns: clamp(190px, 17vw, 248px);
-  gap: 12px;
+  grid-auto-columns: clamp(202px, 18vw, 260px);
+  gap: 14px;
+  list-style: none;
+  margin: 0;
+  scroll-snap-type: x mandatory;
 }
 
 .nf-row-track::-webkit-scrollbar {
@@ -761,6 +764,69 @@ button {
   background: var(--accent);
 }
 
+.top10-group {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+  scroll-margin-top: 84px;
+}
+
+.top10-section {
+  scroll-margin-top: 84px;
+}
+
+.top10-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 var(--gutter);
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.top10-header .nf-row-title {
+  margin: 0;
+  padding: 0;
+}
+
+.top10-range-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.top10-range-btn {
+  border: none;
+  background: transparent;
+  color: #a3a3ad;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  min-height: 28px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.top10-range-btn:hover {
+  color: #f3f3f5;
+}
+
+.top10-range-btn.active {
+  background: #e50914;
+  color: #ffffff;
+}
+
+.top10-range-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
 .nf-top10-card {
   scroll-snap-align: start;
   display: flex;
@@ -769,47 +835,234 @@ button {
   min-width: 0;
 }
 
+.nf-top10-card.is-ten {
+  padding-left: 8px;
+}
+
 .nf-rank-svg {
-  width: 48%;
+  width: 46%;
   height: 100%;
   flex-shrink: 0;
   margin-right: -12%;
   z-index: 1;
   user-select: none;
   pointer-events: none;
+  overflow: visible;
+}
+
+.nf-rank-svg.is-ten {
+  width: 54%;
+  margin-right: -16%;
 }
 
 .nf-rank-text {
   font-family: 'Inter', sans-serif;
-  font-size: 150px;
+  font-size: 148px;
   font-weight: 900;
-  fill: #141414;
-  stroke: #5c5c5c;
-  stroke-width: 5px;
+  fill: #0e0e12;
+  stroke: #686872;
+  stroke-width: 4.5px;
+  paint-order: stroke fill;
   letter-spacing: -0.06em;
 }
 
+.nf-rank-text.top-three {
+  stroke: #e50914;
+  stroke-width: 5px;
+}
+
 .nf-rank-text.double {
-  font-size: 126px;
+  font-size: 116px;
+  letter-spacing: -0.09em;
 }
 
 .nf-top10-poster {
   position: relative;
   z-index: 2;
-  width: 64%;
+  width: 66%;
   aspect-ratio: 2 / 3;
-  border-radius: 4px;
+  border-radius: 6px;
   overflow: hidden;
-  background: #1f1f1f;
+  background: #1c1c22;
   cursor: pointer;
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease;
 }
 
+.nf-top10-card.is-ten .nf-top10-poster {
+  width: 62%;
+}
+
 .nf-top10-poster:hover,
 .nf-top10-poster:focus-within {
-  transform: scale(1.06);
+  transform: scale(1.05);
   z-index: 20;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72);
+}
+
+.nf-top10-poster:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.top10-badges-top {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  right: 7px;
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.top10-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.top10-badge.new {
+  background: #e50914;
+  color: #ffffff;
+}
+
+.top10-badge.episodes {
+  background: rgba(14, 14, 18, 0.84);
+  color: #f3f3f5;
+  border: 1px solid rgba(229, 9, 20, 0.72);
+}
+
+.top10-rating-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(14, 14, 18, 0.82);
+  color: #f5c518;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.top10-rank-delta {
+  position: absolute;
+  left: 7px;
+  bottom: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  background: rgba(14, 14, 18, 0.84);
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.nf-top10-poster:hover .top10-rank-delta,
+.nf-top10-poster:focus-within .top10-rank-delta {
+  opacity: 0;
+}
+
+.top10-rank-delta.up {
+  color: #46d369;
+}
+
+.top10-rank-delta.down {
+  color: #f87171;
+}
+
+.top10-rank-delta.new {
+  color: #facc15;
+}
+
+.top10-hover {
+  gap: 5px;
+}
+
+.top10-hover-genres {
+  font-size: 11px;
+  color: #b4b4be;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top10-skeleton-card {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.top10-skeleton-rank {
+  width: 34%;
+  height: 112px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.04) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+.top10-skeleton-poster {
+  width: 66%;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06) 25%, rgba(255, 255, 255, 0.13) 50%, rgba(255, 255, 255, 0.06) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+.top10-error-bar {
+  margin: 4px var(--gutter) 12px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.top10-error-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #d4d4dc;
+}
+
+.top10-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-top10-poster,
+  .top10-range-btn,
+  .top10-rank-delta,
+  .top10-skeleton-rank,
+  .top10-skeleton-poster {
+    animation: none;
+    transition: none;
+  }
 }
 
 .nf-grid-page {

@@ -1,4 +1,4 @@
-import type { MovieSummary, WatchProgress } from './types';
+import type { MediaType, MovieSummary, Top10Range, WatchProgress } from './types';
 
 const THEME_KEY = 'kinovault:theme';
 const WATCHLIST_KEY = 'kinovault:watchlist';
@@ -6,6 +6,22 @@ const PROGRESS_KEY = 'kinovault:progress';
 const POPUP_SHIELD_KEY = 'kinovault:popup_shield';
 const SKIPS_KEY = 'kinovault:skips';
 const MIGRATION_V1_KEY = 'kinovault:storage_migration_v1';
+const TOP10_RANGE_KEY = 'kinovault:top10_range';
+const TOP10_PREV_KEY = 'kinovault:top10_prev';
+
+export type RankChange =
+  | { kind: 'up'; delta: number }
+  | { kind: 'down'; delta: number }
+  | { kind: 'new' }
+  | { kind: 'same' };
+
+interface Top10SnapshotBucket {
+  date: string;
+  ranks: Record<string, number>;
+  prevRanks: Record<string, number> | null;
+}
+
+type Top10SnapshotStore = Record<string, Top10SnapshotBucket>;
 
 const VALID_SOURCES = new Set<string>(['tmdb', 'apple', 'imdb']);
 const VALID_PLAYBACK_TYPES = new Set<string>(['embed', 'trailer', 'external']);
@@ -300,4 +316,130 @@ export function removeProgressEntry(key: string): Record<string, WatchProgress> 
     return map;
   }
   return map;
+}
+
+export function loadTop10Range(
+  type: MediaType,
+  storage: StorageLike | null = defaultStorage()
+): Top10Range {
+  if (!storage) return 'week';
+  try {
+    const raw = storage.getItem(TOP10_RANGE_KEY);
+    if (!raw) return 'week';
+    if (raw === 'day' || raw === 'week') return raw;
+    const parsed = JSON.parse(raw) as Partial<Record<MediaType, string>>;
+    const val = parsed?.[type];
+    return val === 'day' ? 'day' : 'week';
+  } catch {
+    return 'week';
+  }
+}
+
+export function saveTop10Range(
+  type: MediaType,
+  range: Top10Range,
+  storage: StorageLike | null = defaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    const existingRaw = storage.getItem(TOP10_RANGE_KEY);
+    let next: Record<MediaType, Top10Range> = { movie: 'week', tv: 'week' };
+    if (existingRaw === 'day' || existingRaw === 'week') {
+      next = { movie: existingRaw, tv: existingRaw };
+    } else if (existingRaw) {
+      const parsed = JSON.parse(existingRaw) as Partial<Record<MediaType, string>>;
+      next = {
+        movie: parsed?.movie === 'day' ? 'day' : 'week',
+        tv: parsed?.tv === 'day' ? 'day' : 'week'
+      };
+    }
+    next[type] = range === 'day' ? 'day' : 'week';
+    storage.setItem(TOP10_RANGE_KEY, JSON.stringify(next));
+  } catch {
+    return;
+  }
+}
+
+function localDateStamp(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function syncTop10RankChanges(
+  type: MediaType,
+  range: Top10Range,
+  movies: Pick<MovieSummary, 'id'>[],
+  options?: { storage?: StorageLike | null; now?: Date }
+): Record<string, RankChange> {
+  const storage = options && 'storage' in options ? options.storage ?? null : defaultStorage();
+  const today = localDateStamp(options?.now);
+  const bucketKey = `${type}:${range}`;
+  const currentRanks: Record<string, number> = {};
+  movies.forEach((m, idx) => {
+    currentRanks[String(m.id)] = idx + 1;
+  });
+
+  let store: Top10SnapshotStore = {};
+  if (storage) {
+    try {
+      const raw = storage.getItem(TOP10_PREV_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          store = parsed as Top10SnapshotStore;
+        }
+      }
+    } catch {
+      store = {};
+    }
+  }
+
+  let bucket = store[bucketKey];
+  if (!bucket || typeof bucket !== 'object' || typeof bucket.date !== 'string') {
+    bucket = { date: today, ranks: currentRanks, prevRanks: null };
+    store[bucketKey] = bucket;
+    if (storage) {
+      try {
+        storage.setItem(TOP10_PREV_KEY, JSON.stringify(store));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  } else if (bucket.date !== today) {
+    bucket = {
+      date: today,
+      ranks: currentRanks,
+      prevRanks: bucket.ranks && typeof bucket.ranks === 'object' ? bucket.ranks : null
+    };
+    store[bucketKey] = bucket;
+    if (storage) {
+      try {
+        storage.setItem(TOP10_PREV_KEY, JSON.stringify(store));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  }
+
+  const prev = bucket.prevRanks;
+  const changes: Record<string, RankChange> = {};
+  for (const [id, rank] of Object.entries(currentRanks)) {
+    if (!prev) {
+      changes[id] = { kind: 'same' };
+      continue;
+    }
+    const prevRank = prev[id];
+    if (typeof prevRank !== 'number') {
+      changes[id] = { kind: 'new' };
+    } else if (prevRank > rank) {
+      changes[id] = { kind: 'up', delta: prevRank - rank };
+    } else if (prevRank < rank) {
+      changes[id] = { kind: 'down', delta: rank - prevRank };
+    } else {
+      changes[id] = { kind: 'same' };
+    }
+  }
+  return changes;
 }

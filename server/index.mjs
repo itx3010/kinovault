@@ -11,6 +11,7 @@ import {
   getProviderStatus,
   getReleaseMovieDetail,
   getTmdbItemDetail,
+  getTmdbTop10,
   listReleaseMovies,
   listTmdbTrending,
   searchReleaseMovies,
@@ -137,6 +138,14 @@ export function createAppServer() {
           start: searchParams.get('start') || 0,
           title: searchParams.get('title') || '',
           uiScale: searchParams.get('uiScale') || '1'
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/tmdb/top10' && req.method === 'GET') {
+        const result = await getTmdbTop10({
+          type: searchParams.get('type') || 'movie',
+          range: searchParams.get('range') || 'week'
         });
         return sendJson(res, 200, result);
       }

@@ -1,5 +1,6 @@
 import {
   buildStaticProviderStatus,
+  clearStaticTop10Cache,
   hasSavedStaticTmdbKey,
   hasStaticTmdbOverride,
   isStaticMode,
@@ -8,6 +9,7 @@ import {
   staticFetchGenres,
   staticFetchTmdbDetail,
   staticFetchTmdbDiscover,
+  staticFetchTmdbTop10,
   staticFetchTmdbTrending,
   staticResolveImdbId,
   staticResolvePlayerUrls,
@@ -22,7 +24,9 @@ import type {
   MovieListResponse,
   MovieSource,
   PlayerResolveResponse,
-  ProviderStatus
+  ProviderStatus,
+  Top10Range,
+  Top10Response
 } from './types';
 
 export {
@@ -32,6 +36,18 @@ export {
   loadStaticPlayerConfig,
   saveStaticPlayerConfig
 };
+
+const TOP10_CLIENT_TTL_MS = 15 * 60 * 1000;
+const top10MemoryCache = new Map<string, { value: Top10Response; expiresAt: number }>();
+
+export function clearTop10Cache(type?: MediaType, range?: Top10Range): void {
+  if (type && range) {
+    top10MemoryCache.delete(`${type}:${range}`);
+  } else {
+    top10MemoryCache.clear();
+  }
+  clearStaticTop10Cache();
+}
 
 async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, { signal, headers: { Accept: 'application/json' } });
@@ -53,6 +69,7 @@ export function fetchProviderStatus(signal?: AbortSignal): Promise<ProviderStatu
 }
 
 export async function saveTmdbKey(tmdbKey: string): Promise<{ ok: boolean; status: ProviderStatus }> {
+  clearTop10Cache();
   if (isStaticMode) return staticSaveTmdbKey(tmdbKey);
   const res = await fetch('/api/provider', {
     method: 'POST',
@@ -63,6 +80,36 @@ export async function saveTmdbKey(tmdbKey: string): Promise<{ ok: boolean; statu
   if (!res.ok) {
     throw new Error(data.error || `Unable to update API key (${res.status})`);
   }
+  return data;
+}
+
+export async function fetchTmdbTop10(
+  type: MediaType,
+  range: Top10Range = 'week',
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
+): Promise<Top10Response> {
+  const cleanType: MediaType = type === 'tv' ? 'tv' : 'movie';
+  const cleanRange: Top10Range = range === 'day' ? 'day' : 'week';
+  const cacheKey = `${cleanType}:${cleanRange}`;
+
+  if (options?.forceRefresh) {
+    clearTop10Cache(cleanType, cleanRange);
+  } else {
+    const cached = top10MemoryCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.value;
+    }
+  }
+
+  const data = isStaticMode
+    ? await staticFetchTmdbTop10(cleanType, cleanRange, signal)
+    : await apiGet<Top10Response>(
+        `/api/tmdb/top10?${new URLSearchParams({ type: cleanType, range: cleanRange }).toString()}`,
+        signal
+      );
+
+  top10MemoryCache.set(cacheKey, { value: data, expiresAt: Date.now() + TOP10_CLIENT_TTL_MS });
   return data;
 }
 

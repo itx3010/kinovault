@@ -9,9 +9,11 @@ import type {
   PlayerResolveResponse,
   ProviderStatus,
   ResolvedServerEntry,
-  TmdbFilterItem
+  TmdbFilterItem,
+  Top10Range,
+  Top10Response
 } from './types';
-import { isExcludedFromTop10 } from './top10Filter';
+import { filterTop10Movies, isValidTmdbMovie } from './top10Filter';
 
 export const isStaticMode = import.meta.env.VITE_STATIC_MODE === 'true';
 
@@ -73,6 +75,14 @@ const DEFAULT_SERVERS_CONFIG: RawServersConfig = {
 };
 
 let tmdbGenreCache: { movie: Map<number, string>; tv: Map<number, string> } | null = null;
+let onTheAirTvCache: { ids: Set<number>; expiresAt: number } | null = null;
+const staticTop10Cache = new Map<string, { value: Top10Response; expiresAt: number }>();
+const TOP10_TTL_MS = 15 * 60 * 1000;
+
+export function clearStaticTop10Cache(): void {
+  staticTop10Cache.clear();
+  onTheAirTvCache = null;
+}
 
 function readStorage(key: string): string {
   try {
@@ -226,6 +236,7 @@ export async function staticSaveTmdbKey(rawKey: string): Promise<{ ok: boolean; 
   if (!trimmed) {
     writeStorage(TMDB_KEY_STORAGE, '');
     tmdbGenreCache = null;
+    clearStaticTop10Cache();
     return { ok: true, status: buildStaticProviderStatus() };
   }
   if (!/^[A-Za-z0-9._-]{20,512}$/.test(trimmed)) {
@@ -238,6 +249,7 @@ export async function staticSaveTmdbKey(rawKey: string): Promise<{ ok: boolean; 
   }
   writeStorage(TMDB_KEY_STORAGE, trimmed);
   tmdbGenreCache = null;
+  clearStaticTop10Cache();
   return { ok: true, status: buildStaticProviderStatus() };
 }
 
@@ -292,7 +304,8 @@ async function getStaticTmdbGenreMaps(signal?: AbortSignal) {
 function normalizeTmdbItem(
   item: TmdbRawItem,
   explicitType: MediaType | undefined,
-  genreMaps?: { movie: Map<number, string>; tv: Map<number, string> }
+  genreMaps?: { movie: Map<number, string>; tv: Map<number, string> },
+  options?: { onTheAirIds?: Set<number> }
 ): MovieSummary {
   const mediaType: MediaType = explicitType || (item.media_type === 'tv' ? 'tv' : 'movie');
   const dateStr = mediaType === 'tv' ? item.first_air_date : item.release_date;
@@ -312,6 +325,8 @@ function normalizeTmdbItem(
     playbackType: 'embed',
     title: item.title || item.name || item.original_title || item.original_name || 'Untitled',
     year: year && !Number.isNaN(year) ? year : null,
+    releaseDate: dateStr ? String(dateStr) : null,
+    ...(mediaType === 'tv' && options?.onTheAirIds ? { newEpisodes: options.onTheAirIds.has(Number(item.id)) } : {}),
     director: mediaType === 'tv' ? 'TMDB Series' : 'TMDB Feature',
     genres: genres.length ? genres.slice(0, 3) : [mediaType === 'tv' ? 'TV Series' : 'Movie'],
     summary: item.overview || 'No synopsis available.',
@@ -322,6 +337,83 @@ function normalizeTmdbItem(
     runtimeMinutes: item.runtime || (Array.isArray(item.episode_run_time) ? item.episode_run_time[0] || null : null),
     externalUrl: `https://www.themoviedb.org/${mediaType}/${item.id}`
   };
+}
+
+async function getStaticOnTheAirTvIds(signal?: AbortSignal): Promise<Set<number>> {
+  if (onTheAirTvCache && Date.now() < onTheAirTvCache.expiresAt) {
+    return onTheAirTvCache.ids;
+  }
+  try {
+    const data = await fetchTmdbDirect<{ results?: TmdbRawItem[] }>(
+      '/tv/on_the_air',
+      { language: 'en-US', page: 1 },
+      undefined,
+      signal
+    );
+    const ids = new Set((data.results || []).map((item) => Number(item.id)).filter(Number.isFinite));
+    onTheAirTvCache = { ids, expiresAt: Date.now() + TOP10_TTL_MS };
+    return ids;
+  } catch {
+    return new Set();
+  }
+}
+
+export async function staticFetchTmdbTop10(
+  type: MediaType,
+  range: Top10Range = 'week',
+  signal?: AbortSignal
+): Promise<Top10Response> {
+  const cleanType: MediaType = type === 'tv' ? 'tv' : 'movie';
+  const cleanRange: Top10Range = range === 'day' ? 'day' : 'week';
+  const cacheKey = `${cleanType}:${cleanRange}`;
+  const cached = staticTop10Cache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.value;
+  }
+
+  const [genreMaps, trendingData, onTheAirIds] = await Promise.all([
+    getStaticTmdbGenreMaps(signal),
+    fetchTmdbDirect<{ results?: TmdbRawItem[] }>(
+      `/trending/${cleanType}/${cleanRange}`,
+      { language: 'en-US', page: 1 },
+      undefined,
+      signal
+    ),
+    cleanType === 'tv' ? getStaticOnTheAirTvIds(signal) : Promise.resolve(undefined)
+  ]);
+
+  const normOptions = onTheAirIds ? { onTheAirIds } : undefined;
+  const trendingItems = (trendingData.results || []).map((item) =>
+    normalizeTmdbItem(item, cleanType, genreMaps, normOptions)
+  );
+  let movies = filterTop10Movies(trendingItems, 10);
+
+  if (movies.length < 10) {
+    try {
+      const popularData = await fetchTmdbDirect<{ results?: TmdbRawItem[] }>(
+        `/${cleanType}/popular`,
+        { language: 'en-US', page: 1 },
+        undefined,
+        signal
+      );
+      const popularItems = (popularData.results || []).map((item) =>
+        normalizeTmdbItem(item, cleanType, genreMaps, normOptions)
+      );
+      movies = filterTop10Movies([...movies, ...popularItems], 10);
+    } catch {
+      movies = filterTop10Movies(movies, 10);
+    }
+  }
+
+  const response: Top10Response = {
+    provider: 'TMDB API',
+    type: cleanType,
+    range: cleanRange,
+    fetchedAt: Date.now(),
+    movies
+  };
+  staticTop10Cache.set(cacheKey, { value: response, expiresAt: Date.now() + TOP10_TTL_MS });
+  return response;
 }
 
 export async function staticFetchTmdbTrending(page = 1, signal?: AbortSignal): Promise<MovieListResponse> {
@@ -339,7 +431,7 @@ export async function staticFetchTmdbTrending(page = 1, signal?: AbortSignal): P
   const movies = (data.results || [])
     .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
     .map((item) => normalizeTmdbItem(item, item.media_type as MediaType, genreMaps))
-    .filter((movie) => !isExcludedFromTop10(movie));
+    .filter((movie) => isValidTmdbMovie(movie));
 
   return {
     provider: 'TMDB API',
@@ -379,7 +471,7 @@ export async function staticFetchTmdbDiscover(
 
   const movies = (data.results || [])
     .map((item) => normalizeTmdbItem(item, cleanType, genreMaps))
-    .filter((movie) => !isExcludedFromTop10(movie));
+    .filter((movie) => isValidTmdbMovie(movie));
   return {
     provider: 'TMDB API',
     genre: cleanGenre || cleanType,
@@ -418,7 +510,7 @@ export async function staticSearchTmdbCatalog(
   const movies = (data.results || [])
     .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
     .map((item) => normalizeTmdbItem(item, item.media_type as MediaType, genreMaps))
-    .filter((movie) => !isExcludedFromTop10(movie));
+    .filter((movie) => isValidTmdbMovie(movie));
 
   return {
     provider: 'TMDB API',

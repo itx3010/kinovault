@@ -187,5 +187,21 @@ describe('KinoVault live API verification', () => {
     const tvDetail = await tvDetailRes.json();
     assert.equal(tvDetail.mediaType, 'tv');
     assert.ok(tvDetail.numberOfSeasons >= 5);
+
+    const top10MoviesRes = await fetch(`${baseUrl}/api/tmdb/top10?type=movie&range=week`);
+    assert.equal(top10MoviesRes.status, 200);
+    const top10Movies = await top10MoviesRes.json();
+    assert.equal(top10Movies.type, 'movie');
+    assert.equal(top10Movies.range, 'week');
+    assert.ok(top10Movies.movies.length >= 3 && top10Movies.movies.length <= 10);
+    assert.ok(top10Movies.movies.every((m) => m.source === 'tmdb' && m.mediaType === 'movie' && m.posterUrl && m.title && (m.releaseDate || m.year)));
+
+    const top10TvRes = await fetch(`${baseUrl}/api/tmdb/top10?type=tv&range=day`);
+    assert.equal(top10TvRes.status, 200);
+    const top10Tv = await top10TvRes.json();
+    assert.equal(top10Tv.type, 'tv');
+    assert.equal(top10Tv.range, 'day');
+    assert.ok(top10Tv.movies.length >= 3 && top10Tv.movies.length <= 10);
+    assert.ok(top10Tv.movies.every((m) => m.source === 'tmdb' && m.mediaType === 'tv' && m.posterUrl && m.title && (m.releaseDate || m.year)));
   });
 });

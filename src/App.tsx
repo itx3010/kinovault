@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import {
+  clearTop10Cache,
   fetchProviderStatus,
   fetchTmdbDiscover,
   fetchTmdbTrending,
@@ -23,6 +24,7 @@ import { ContinueWatchingRow } from './components/ContinueWatchingRow';
 import { MovieCard } from './components/MovieCard';
 import { ProviderSettingsModal } from './components/ProviderSettingsModal';
 import { TheaterModal } from './components/TheaterModal';
+import { Top10Row } from './components/Top10Row';
 import {
   loadProgressMap,
   loadWatchlist,
@@ -32,7 +34,6 @@ import {
   saveProgressEntry,
   saveWatchlist
 } from './storage';
-import { filterTop10Movies } from './top10Filter';
 import type {
   CatalogTab,
   MovieListResponse,
@@ -101,7 +102,6 @@ function getRowsForTab(tab: CatalogTab): RowDefinition[] {
   if (tab === 'tv') {
     return [
       { id: 'tv-popular', title: 'Popular TV Shows', load: (s) => fetchTmdbDiscover({ type: 'tv', page: 1 }, s) },
-      { id: 'tv-top10', title: 'Top 10 TV Shows Today', variant: 'top10', load: (s) => fetchTmdbDiscover({ type: 'tv', sort: 'vote_average.desc', page: 1 }, s) },
       { id: 'tv-scifi', title: 'Sci-Fi & Fantasy TV', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 10765, page: 1 }, s) },
       { id: 'tv-crime', title: 'Crime & Mystery TV', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 80, page: 1 }, s) },
       { id: 'tv-drama', title: 'Acclaimed Dramas', load: (s) => fetchTmdbDiscover({ type: 'tv', genre: 18, page: 1 }, s) },
@@ -113,7 +113,6 @@ function getRowsForTab(tab: CatalogTab): RowDefinition[] {
   if (tab === 'movies') {
     return [
       { id: 'mov-popular', title: 'Popular Movies', load: (s) => fetchTmdbDiscover({ type: 'movie', page: 1 }, s) },
-      { id: 'mov-top10', title: 'Top 10 Movies Today', variant: 'top10', load: (s) => fetchTmdbDiscover({ type: 'movie', sort: 'popularity.desc', page: 2 }, s) },
       { id: 'mov-action', title: 'Action & Adventure', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 28, page: 1 }, s) },
       { id: 'mov-scifi', title: 'Sci-Fi & Fantasy', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 878, page: 1 }, s) },
       { id: 'mov-thriller', title: 'Thrillers', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 53, page: 1 }, s) },
@@ -126,7 +125,6 @@ function getRowsForTab(tab: CatalogTab): RowDefinition[] {
   if (tab === 'new') {
     return [
       { id: 'new-trending', title: 'Trending Today', load: (s) => fetchTmdbTrending(1, s) },
-      { id: 'new-top10', title: 'Top 10 Worldwide', variant: 'top10', load: (s) => fetchTmdbTrending(2, s) },
       { id: 'new-movies', title: 'New & Trending Movies', load: (s) => fetchTmdbDiscover({ type: 'movie', sort: 'popularity.desc', page: 1 }, s) },
       { id: 'new-tv', title: 'Binge-Worthy TV Shows', load: (s) => fetchTmdbDiscover({ type: 'tv', sort: 'popularity.desc', page: 1 }, s) },
       { id: 'new-top-rated', title: 'Critically Acclaimed', load: (s) => fetchTmdbDiscover({ type: 'movie', sort: 'vote_average.desc', page: 1 }, s) }
@@ -135,7 +133,6 @@ function getRowsForTab(tab: CatalogTab): RowDefinition[] {
 
   return [
     { id: 'home-trending', title: 'Trending Now', load: (s) => fetchTmdbTrending(1, s) },
-    { id: 'home-top10', title: 'Top 10 Movies Today', variant: 'top10', load: (s) => fetchTmdbDiscover({ type: 'movie', page: 1 }, s) },
     { id: 'home-tv', title: 'Popular TV Shows', load: (s) => fetchTmdbDiscover({ type: 'tv', page: 1 }, s) },
     { id: 'home-action', title: 'Action & Adventure', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 28, page: 1 }, s) },
     { id: 'home-scifi', title: 'Sci-Fi & Fantasy', load: (s) => fetchTmdbDiscover({ type: 'movie', genre: 878, page: 1 }, s) },
@@ -249,13 +246,11 @@ export function App() {
         results.forEach((res, idx) => {
           if (res.status === 'fulfilled' && res.value.movies.length > 0) {
             const variant = defs[idx].variant || 'landscape';
-            const rowMovies = variant === 'top10' ? filterTop10Movies(res.value.movies, 10) : res.value.movies;
-            if (rowMovies.length === 0) return;
             loaded.push({
               id: defs[idx].id,
               title: defs[idx].title,
               variant,
-              movies: rowMovies
+              movies: res.value.movies
             });
           } else if (res.status === 'rejected' && !firstError) {
             firstError = res.reason instanceof Error ? res.reason.message : 'Unable to load catalog.';
@@ -392,7 +387,22 @@ export function App() {
 
   const handleRetry = () => {
     rowsCacheRef.current.clear();
+    clearTop10Cache();
     setReloadTick((v) => v + 1);
+  };
+
+  const handleJumpTop10 = () => {
+    const needsHome = tab !== 'home' || Boolean(searchInput) || Boolean(debouncedQuery) || Boolean(selectedGenre);
+    if (needsHome) {
+      setTab('home');
+      setSelectedGenre('');
+      setSearchInput('');
+      setDebouncedQuery('');
+      setSearchOpen(false);
+    }
+    window.setTimeout(() => {
+      document.getElementById('top10-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, needsHome ? 120 : 0);
   };
 
   return (
@@ -420,6 +430,13 @@ export function App() {
                 {item.label}
               </button>
             ))}
+            <button
+              type="button"
+              className="nf-nav-link"
+              onClick={handleJumpTop10}
+            >
+              Top 10
+            </button>
           </nav>
         </div>
 
@@ -819,6 +836,72 @@ export function App() {
                     />
                   ) : null}
 
+                  {tab === 'home' ? (
+                    <div id="top10-section" className="top10-group">
+                      <Top10Row
+                        type="movie"
+                        savedKeys={savedKeys}
+                        progressMap={progressMap}
+                        reloadSignal={reloadTick}
+                        onSelect={setSelectedMovie}
+                        onToggleSave={toggleWatchlist}
+                      />
+                      <Top10Row
+                        type="tv"
+                        savedKeys={savedKeys}
+                        progressMap={progressMap}
+                        reloadSignal={reloadTick}
+                        onSelect={setSelectedMovie}
+                        onToggleSave={toggleWatchlist}
+                      />
+                    </div>
+                  ) : null}
+
+                  {tab === 'movies' ? (
+                    <Top10Row
+                      type="movie"
+                      id="top10-movies"
+                      savedKeys={savedKeys}
+                      progressMap={progressMap}
+                      reloadSignal={reloadTick}
+                      onSelect={setSelectedMovie}
+                      onToggleSave={toggleWatchlist}
+                    />
+                  ) : null}
+
+                  {tab === 'tv' ? (
+                    <Top10Row
+                      type="tv"
+                      id="top10-tv"
+                      savedKeys={savedKeys}
+                      progressMap={progressMap}
+                      reloadSignal={reloadTick}
+                      onSelect={setSelectedMovie}
+                      onToggleSave={toggleWatchlist}
+                    />
+                  ) : null}
+
+                  {tab === 'new' ? (
+                    <div className="top10-group">
+                      <Top10Row
+                        type="movie"
+                        savedKeys={savedKeys}
+                        progressMap={progressMap}
+                        reloadSignal={reloadTick}
+                        onSelect={setSelectedMovie}
+                        onToggleSave={toggleWatchlist}
+                      />
+                      <Top10Row
+                        type="tv"
+                        savedKeys={savedKeys}
+                        progressMap={progressMap}
+                        reloadSignal={reloadTick}
+                        onSelect={setSelectedMovie}
+                        onToggleSave={toggleWatchlist}
+                      />
+                    </div>
+                  ) : null}
+
                   {rows.map((row) => (
                     <CatalogRow
                       key={row.id}
@@ -865,6 +948,7 @@ export function App() {
           onUpdated={(next) => {
             setProviderStatus(next);
             rowsCacheRef.current.clear();
+            clearTop10Cache();
             setReloadTick((v) => v + 1);
           }}
         />

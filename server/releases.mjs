@@ -284,7 +284,7 @@ async function getTmdbGenreMaps() {
   return cache.set(cacheKey, maps, 60 * 60 * 1000);
 }
 
-function normalizeTmdbItem(item, explicitType, genreMaps) {
+function normalizeTmdbItem(item, explicitType, genreMaps, options = {}) {
   const mediaType = explicitType || (item.media_type === 'tv' ? 'tv' : 'movie');
   const dateStr = mediaType === 'tv' ? item.first_air_date : item.release_date;
   const year = dateStr ? Number(String(dateStr).slice(0, 4)) : null;
@@ -302,6 +302,8 @@ function normalizeTmdbItem(item, explicitType, genreMaps) {
     playbackType: 'embed',
     title: item.title || item.name || item.original_title || item.original_name || 'Untitled',
     year: year && !Number.isNaN(year) ? year : null,
+    releaseDate: dateStr ? String(dateStr) : null,
+    ...(mediaType === 'tv' && options.onTheAirIds ? { newEpisodes: options.onTheAirIds.has(Number(item.id)) } : {}),
     director: mediaType === 'tv' ? 'TMDB Series' : 'TMDB Feature',
     genres: genres.length ? genres.slice(0, 3) : [mediaType === 'tv' ? 'TV Series' : 'Movie'],
     summary: item.overview || 'No synopsis available.',
@@ -314,13 +316,26 @@ function normalizeTmdbItem(item, explicitType, genreMaps) {
   };
 }
 
+export function isValidTmdbMovie(movie) {
+  if (!movie || movie.source !== 'tmdb') return false;
+  if (movie.playbackType && movie.playbackType !== 'embed') return false;
+  if (!/^\d+$/.test(String(movie.id || '').trim())) return false;
+  if (movie.posterUrl && !String(movie.posterUrl).startsWith('https://image.tmdb.org/')) return false;
+  if (movie.backdropUrl && !String(movie.backdropUrl).startsWith('https://image.tmdb.org/')) return false;
+  if (movie.externalUrl && !String(movie.externalUrl).startsWith('https://www.themoviedb.org/')) return false;
+  return true;
+}
+
 export function isExcludedFromTop10(movie) {
-  if (!movie || movie.source !== 'tmdb') return true;
-  if (movie.playbackType && movie.playbackType !== 'embed') return true;
-  if (!/^\d+$/.test(String(movie.id || '').trim())) return true;
-  if (movie.posterUrl && !String(movie.posterUrl).startsWith('https://image.tmdb.org/')) return true;
-  if (movie.backdropUrl && !String(movie.backdropUrl).startsWith('https://image.tmdb.org/')) return true;
-  if (movie.externalUrl && !String(movie.externalUrl).startsWith('https://www.themoviedb.org/')) return true;
+  if (!isValidTmdbMovie(movie)) return true;
+  if (!movie.posterUrl) return true;
+  const cleanTitle = String(movie.title || '').trim();
+  if (!cleanTitle || cleanTitle === 'Untitled') return true;
+  const hasReleaseDate = Boolean(
+    (movie.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(String(movie.releaseDate))) ||
+      (typeof movie.year === 'number' && Number.isFinite(movie.year) && movie.year > 1880)
+  );
+  if (!hasReleaseDate) return true;
   return false;
 }
 
@@ -341,6 +356,67 @@ export function filterTop10Movies(movies, limit = 10) {
   return filtered;
 }
 
+const TOP10_TTL_MS = 15 * 60 * 1000;
+
+async function getOnTheAirTvIds() {
+  const cacheKey = 'tmdb:tv:on_the_air_ids';
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+  try {
+    const data = await fetchTmdb('/tv/on_the_air', { language: 'en-US', page: 1 });
+    const ids = new Set((data.results || []).map((item) => Number(item.id)).filter(Number.isFinite));
+    return cache.set(cacheKey, ids, TOP10_TTL_MS);
+  } catch {
+    return new Set();
+  }
+}
+
+export async function getTmdbTop10({ type = 'movie', range = 'week' } = {}) {
+  requireTmdbKey();
+  const cleanType = String(type || 'movie').toLowerCase() === 'tv' ? 'tv' : 'movie';
+  const cleanRange = String(range || 'week').toLowerCase() === 'day' ? 'day' : 'week';
+
+  const cacheKey = `tmdb:top10:${cleanType}:${cleanRange}`;
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+
+  const [genreMaps, trendingData, onTheAirIds] = await Promise.all([
+    getTmdbGenreMaps(),
+    fetchTmdb(`/trending/${cleanType}/${cleanRange}`, { language: 'en-US', page: 1 }),
+    cleanType === 'tv' ? getOnTheAirTvIds() : Promise.resolve(null)
+  ]);
+
+  const normOptions = onTheAirIds ? { onTheAirIds } : {};
+  const trendingItems = (trendingData.results || []).map((item) =>
+    normalizeTmdbItem(item, cleanType, genreMaps, normOptions)
+  );
+  let movies = filterTop10Movies(trendingItems, 10);
+
+  if (movies.length < 10) {
+    try {
+      const popularData = await fetchTmdb(`/${cleanType}/popular`, { language: 'en-US', page: 1 });
+      const popularItems = (popularData.results || []).map((item) =>
+        normalizeTmdbItem(item, cleanType, genreMaps, normOptions)
+      );
+      movies = filterTop10Movies([...movies, ...popularItems], 10);
+    } catch {
+      movies = filterTop10Movies(movies, 10);
+    }
+  }
+
+  return cache.set(
+    cacheKey,
+    {
+      provider: 'TMDB API',
+      type: cleanType,
+      range: cleanRange,
+      fetchedAt: Date.now(),
+      movies
+    },
+    TOP10_TTL_MS
+  );
+}
+
 export async function listTmdbTrending({ page = 1 } = {}) {
   requireTmdbKey();
   const safePage = Math.max(1, Math.min(20, Number(page) || 1));
@@ -356,7 +432,7 @@ export async function listTmdbTrending({ page = 1 } = {}) {
   const movies = (data.results || [])
     .filter((item) => item.media_type === 'movie' || item.media_type === 'tv')
     .map((item) => normalizeTmdbItem(item, item.media_type, genreMaps))
-    .filter((movie) => !isExcludedFromTop10(movie));
+    .filter((movie) => isValidTmdbMovie(movie));
 
   return cache.set(cacheKey, {
     provider: 'TMDB API',
@@ -393,7 +469,7 @@ export async function discoverTmdbCatalog({ type = 'movie', genre = '', sort = '
 
   const movies = (data.results || [])
     .map((item) => normalizeTmdbItem(item, cleanType, genreMaps))
-    .filter((movie) => !isExcludedFromTop10(movie));
+    .filter((movie) => isValidTmdbMovie(movie));
   return cache.set(cacheKey, {
     provider: 'TMDB API',
     genre: cleanGenre || cleanType,

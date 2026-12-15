@@ -1,5 +1,6 @@
 export type MovieSource = 'apple' | 'imdb' | 'tmdb';
 export type MediaType = 'movie' | 'tv';
+export type Top10Range = 'day' | 'week';
 export type PlaybackType = 'embed' | 'trailer' | 'external';
 export type CatalogTab = 'home' | 'tv' | 'movies' | 'new' | 'mylist';
 
@@ -11,6 +12,8 @@ export interface MovieSummary {
   playbackType: PlaybackType;
   title: string;
   year: number | null;
+  releaseDate?: string | null;
+  newEpisodes?: boolean;
   director: string;
   genres: string[];
   summary: string;
@@ -83,6 +86,14 @@ export interface MovieListResponse {
   page?: number;
   total: number;
   totalPages?: number;
+  movies: MovieSummary[];
+}
+
+export interface Top10Response {
+  provider: string;
+  type: MediaType;
+  range: Top10Range;
+  fetchedAt: number;
   movies: MovieSummary[];
 }
 
