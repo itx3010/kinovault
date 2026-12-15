@@ -1,3 +1,4 @@
+import bundledServers from '../public/servers.json';
 import type {
   GenresResponse,
   ImdbResolveResult,
@@ -8,8 +9,7 @@ import type {
   PlayerResolveResponse,
   ProviderStatus,
   ResolvedServerEntry,
-  TmdbFilterItem,
-  WatchSort
+  TmdbFilterItem
 } from './types';
 import { isExcludedFromTop10 } from './top10Filter';
 
@@ -19,59 +19,6 @@ const BUILD_TMDB_KEY = String(import.meta.env.VITE_TMDB_API_KEY || '').trim();
 const TMDB_KEY_STORAGE = 'kinovault:tmdb_key';
 const PLAYER_BASE_STORAGE = 'kinovault:player_base_url';
 const SERVERS_JSON_STORAGE = 'kinovault:servers_json';
-
-const ARCHIVE_GENRES = [
-  {
-    id: 'featured',
-    label: 'Featured Classics',
-    query: 'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4) AND avg_rating:[4 TO 5] AND num_reviews:[10 TO 10000]'
-  },
-  {
-    id: 'noir',
-    label: 'Noir & Mystery',
-    query: 'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4) AND subject:(noir OR mystery OR crime)'
-  },
-  {
-    id: 'scifi',
-    label: 'Sci-Fi',
-    query: 'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4) AND subject:("sci-fi" OR "science fiction")'
-  },
-  {
-    id: 'horror',
-    label: 'Horror',
-    query: 'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4) AND subject:(horror)'
-  },
-  {
-    id: 'action',
-    label: 'Action & Adventure',
-    query: 'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4) AND subject:(action OR adventure OR western)'
-  },
-  {
-    id: 'comedy',
-    label: 'Comedy',
-    query: 'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4) AND subject:(comedy)'
-  },
-  {
-    id: 'drama',
-    label: 'Drama',
-    query: 'collection:(feature_films) AND mediatype:(movies) AND format:(MPEG4) AND subject:(drama)'
-  },
-  {
-    id: 'animation',
-    label: 'Animation',
-    query: 'collection:(animationandcartoons OR feature_films) AND mediatype:(movies) AND format:(MPEG4) AND subject:(animation OR cartoon) AND avg_rating:[3.5 TO 5]'
-  },
-  {
-    id: 'documentary',
-    label: 'Documentary',
-    query: 'collection:(feature_films OR opensource_movies) AND mediatype:(movies) AND format:(MPEG4) AND subject:(documentary) AND avg_rating:[4 TO 5]'
-  },
-  {
-    id: 'silent',
-    label: 'Silent Cinema',
-    query: 'collection:(silent_films) AND mediatype:(movies) AND format:(MPEG4)'
-  }
-];
 
 const TMDB_CATALOG_FILTERS: TmdbFilterItem[] = [
   { id: 'trending', label: 'Trending Today', mediaType: 'all', genreId: null },
@@ -87,27 +34,6 @@ const TMDB_CATALOG_FILTERS: TmdbFilterItem[] = [
   { id: 'tv:10765', label: 'Sci-Fi TV', mediaType: 'tv', genreId: 10765 },
   { id: 'tv:80', label: 'Crime TV', mediaType: 'tv', genreId: 80 }
 ];
-
-const BLOCKED_TERMS = [
-  'sex madness',
-  'reefer madness',
-  'marihuana',
-  'erotica',
-  'nudist',
-  'burlesque',
-  'peep show',
-  'porn',
-  'xxx',
-  'naked witch',
-  'nudie'
-];
-
-const SORT_MAP: Record<WatchSort, string> = {
-  popular: 'downloads desc',
-  rating: 'avg_rating desc',
-  newest: 'year desc',
-  title: 'titleSorter asc'
-};
 
 const VALID_REFERRERS = new Set<ReferrerPolicy>([
   'no-referrer',
@@ -230,12 +156,6 @@ export function buildStaticProviderStatus(): ProviderStatus {
   const hasTmdb = Boolean(key);
   const keyKind = isBearerToken(key) ? 'v4 Token' : 'v3 Key';
   return {
-    watchProvider: {
-      id: 'internet-archive',
-      name: 'Internet Archive Feature Films',
-      mode: 'Full-Length Streaming (Direct Browser)',
-      active: true
-    },
     releasesProvider: hasTmdb
       ? {
           id: 'tmdb',
@@ -256,7 +176,6 @@ export function buildStaticProviderStatus(): ProviderStatus {
 
 export function staticFetchGenres(): GenresResponse {
   return {
-    watch: ARCHIVE_GENRES.map(({ id, label }) => ({ id, label })),
     releases: [],
     tmdb: TMDB_CATALOG_FILTERS
   };
@@ -266,7 +185,11 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error((data as { status_message?: string; error?: string }).status_message || (data as { error?: string }).error || `Request failed (${res.status})`) as Error & { status?: number };
+    const err = new Error(
+      (data as { status_message?: string; error?: string }).status_message ||
+        (data as { error?: string }).error ||
+        `Request failed (${res.status})`
+    ) as Error & { status?: number };
     err.status = res.status;
     throw err;
   }
@@ -281,7 +204,9 @@ async function fetchTmdbDirect<T>(
 ): Promise<T> {
   const key = (explicitKey || '').trim() || getSavedStaticTmdbKey();
   if (!key) {
-    throw new Error('TMDB API key is missing. Click the provider badge in the header to save your TMDB key locally in this browser.');
+    throw new Error(
+      'TMDB API key is missing. Open API Settings to save your TMDB key locally in this browser.'
+    );
   }
   const url = new URL(`https://api.themoviedb.org/3${path}`);
   for (const [k, v] of Object.entries(queryParams)) {
@@ -316,330 +241,6 @@ export async function staticSaveTmdbKey(rawKey: string): Promise<{ ok: boolean; 
   return { ok: true, status: buildStaticProviderStatus() };
 }
 
-function stripHtml(value: unknown): string {
-  if (!value) return '';
-  const raw = Array.isArray(value) ? value.join(' ') : String(value);
-  return raw
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function parseRuntimeMinutes(runtime: unknown): number | null {
-  if (!runtime) return null;
-  const raw = Array.isArray(runtime) ? String(runtime[0]) : String(runtime);
-  const hhmmss = raw.match(/^(\d+):(\d{2})(?::(\d{2}))?$/);
-  if (hhmmss) {
-    const a = Number(hhmmss[1]);
-    const b = Number(hhmmss[2]);
-    return hhmmss[3] !== undefined ? a * 60 + b : a;
-  }
-  const num = parseFloat(raw);
-  if (!Number.isNaN(num) && num > 0) {
-    return num > 400 ? Math.round(num / 60) : Math.round(num);
-  }
-  return null;
-}
-
-function extractGenreTags(subject: unknown, fallbackGenre: string): string[] {
-  const list = Array.isArray(subject)
-    ? subject
-    : typeof subject === 'string'
-      ? subject.split(/[;,]/)
-      : [];
-  const cleaned = list
-    .map((s) => String(s).trim())
-    .filter((s) => s.length >= 3 && s.length <= 28 && !/^feature/i.test(s) && !/^public domain/i.test(s))
-    .slice(0, 3);
-  return cleaned.length > 0 ? cleaned : [fallbackGenre || 'Feature Film'];
-}
-
-interface ArchiveDoc {
-  identifier?: string;
-  title?: string | string[];
-  year?: string | number;
-  creator?: string | string[];
-  description?: string | string[];
-  downloads?: number | string;
-  subject?: string | string[];
-  avg_rating?: number | string;
-  num_reviews?: number | string;
-  runtime?: string | string[];
-}
-
-function isBlockedArchiveDoc(doc: ArchiveDoc): boolean {
-  const haystack = [
-    Array.isArray(doc.title) ? doc.title.join(' ') : doc.title,
-    doc.identifier,
-    Array.isArray(doc.subject) ? doc.subject.join(' ') : doc.subject
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-  return BLOCKED_TERMS.some((term) => haystack.includes(term));
-}
-
-function normalizeArchiveDoc(doc: ArchiveDoc, fallbackGenre: string): MovieSummary {
-  const id = String(doc.identifier || '');
-  const yearNum = doc.year ? parseInt(String(doc.year).slice(0, 4), 10) : null;
-  const ratingNum = doc.avg_rating ? Number(Number(doc.avg_rating).toFixed(1)) : null;
-  const directorRaw = Array.isArray(doc.creator) ? doc.creator[0] : doc.creator;
-  return {
-    id,
-    source: 'archive',
-    playable: true,
-    playbackType: 'full_movie',
-    title: stripHtml(doc.title || id),
-    year: yearNum && yearNum > 1880 && yearNum <= 2030 ? yearNum : null,
-    director: directorRaw ? stripHtml(directorRaw) : 'Internet Archive Cinema',
-    genres: extractGenreTags(doc.subject, fallbackGenre),
-    summary: stripHtml(doc.description) || 'Public-domain feature film streamed in full from the Internet Archive.',
-    posterUrl: `https://archive.org/services/img/${encodeURIComponent(id)}`,
-    rating: ratingNum,
-    reviewCount: doc.num_reviews ? Number(doc.num_reviews) : 0,
-    downloads: doc.downloads ? Number(doc.downloads) : 0,
-    runtimeMinutes: parseRuntimeMinutes(doc.runtime),
-    externalUrl: `https://archive.org/details/${encodeURIComponent(id)}`
-  };
-}
-
-export async function staticFetchWatchMovies(
-  params: { genre: string; sort: WatchSort; page: number; limit?: number },
-  signal?: AbortSignal
-): Promise<MovieListResponse> {
-  const genreConfig = ARCHIVE_GENRES.find((g) => g.id === params.genre) || ARCHIVE_GENRES[0];
-  const sortExpr = SORT_MAP[params.sort] || SORT_MAP.popular;
-  const safePage = Math.max(1, Math.min(20, Number(params.page) || 1));
-  const safeLimit = Math.max(6, Math.min(48, Number(params.limit) || 24));
-
-  const sp = new URLSearchParams();
-  sp.set('q', genreConfig.query);
-  for (const field of ['identifier', 'title', 'year', 'creator', 'description', 'downloads', 'subject', 'avg_rating', 'num_reviews', 'runtime']) {
-    sp.append('fl[]', field);
-  }
-  sp.append('sort[]', sortExpr);
-  sp.set('rows', String(safeLimit + 8));
-  sp.set('page', String(safePage));
-  sp.set('output', 'json');
-
-  const data = await fetchJson<{ response?: { docs?: ArchiveDoc[]; numFound?: number } }>(
-    `https://archive.org/advancedsearch.php?${sp.toString()}`,
-    { signal }
-  );
-  const docs = (data.response?.docs || []).filter((doc) => doc.identifier && !isBlockedArchiveDoc(doc));
-  const movies = docs.slice(0, safeLimit).map((doc) => normalizeArchiveDoc(doc, genreConfig.label));
-  const total = Number(data.response?.numFound || movies.length);
-
-  return {
-    provider: 'Internet Archive Feature Films',
-    genre: genreConfig.id,
-    genreLabel: genreConfig.label,
-    page: safePage,
-    total,
-    totalPages: Math.max(1, Math.ceil(total / safeLimit)),
-    movies
-  };
-}
-
-export async function staticSearchWatchMovies(
-  query: string,
-  page = 1,
-  signal?: AbortSignal
-): Promise<MovieListResponse> {
-  const cleaned = String(query || '').trim().replace(/[()":\\[\]{}^~*?]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!cleaned) {
-    return staticFetchWatchMovies({ genre: 'featured', sort: 'popular', page }, signal);
-  }
-  const safePage = Math.max(1, Math.min(10, Number(page) || 1));
-  const safeLimit = 24;
-  const luceneQuery = `collection:(feature_films OR silent_films OR animationandcartoons) AND mediatype:(movies) AND format:(MPEG4) AND (title:(${cleaned}) OR creator:(${cleaned}) OR subject:(${cleaned}))`;
-
-  const sp = new URLSearchParams();
-  sp.set('q', luceneQuery);
-  for (const field of ['identifier', 'title', 'year', 'creator', 'description', 'downloads', 'subject', 'avg_rating', 'num_reviews', 'runtime']) {
-    sp.append('fl[]', field);
-  }
-  sp.append('sort[]', 'downloads desc');
-  sp.set('rows', String(safeLimit + 6));
-  sp.set('page', String(safePage));
-  sp.set('output', 'json');
-
-  const data = await fetchJson<{ response?: { docs?: ArchiveDoc[]; numFound?: number } }>(
-    `https://archive.org/advancedsearch.php?${sp.toString()}`,
-    { signal }
-  );
-  const docs = (data.response?.docs || []).filter((doc) => doc.identifier && !isBlockedArchiveDoc(doc));
-  const movies = docs.slice(0, safeLimit).map((doc) => normalizeArchiveDoc(doc, 'Feature Film'));
-  const total = Number(data.response?.numFound || movies.length);
-
-  return {
-    provider: 'Internet Archive Feature Films',
-    query: cleaned,
-    page: safePage,
-    total,
-    totalPages: Math.max(1, Math.ceil(total / safeLimit)),
-    movies
-  };
-}
-
-function encodeArchivePath(fileName: string): string {
-  return fileName
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-}
-
-interface ArchiveFile {
-  name?: string;
-  source?: string;
-  format?: string;
-  width?: string | number;
-  height?: string | number;
-  size?: string | number;
-  length?: string | number;
-}
-
-export async function staticFetchWatchDetail(identifier: string, signal?: AbortSignal): Promise<MovieDetail> {
-  const data = await fetchJson<{
-    metadata?: Record<string, unknown>;
-    files?: ArchiveFile[];
-    reviews?: { info?: { avg_rating?: number | string; num_reviews?: number | string } };
-  }>(`https://archive.org/metadata/${encodeURIComponent(identifier)}`, { signal });
-
-  if (!data?.metadata?.identifier) {
-    throw new Error('Movie not found on Internet Archive');
-  }
-
-  const meta = data.metadata;
-  const files = Array.isArray(data.files) ? data.files : [];
-
-  const videoCandidates = files
-    .filter((f) => {
-      if (!f.name || f.source === 'metadata') return false;
-      if (!/\.(mp4|webm|ogv)$/i.test(f.name)) return false;
-      return Number(f.size || 0) >= 200000;
-    })
-    .map((file) => {
-      const name = String(file.name);
-      const width = Number(file.width) || 0;
-      const height = Number(file.height) || 0;
-      const sizeBytes = Number(file.size) || 0;
-      const durationSeconds = Math.round(Number(file.length) || 0);
-      const format = String(file.format || 'MPEG4');
-      const lowerName = name.toLowerCase();
-      const is512 = /512kb/i.test(format) || /_512kb\.mp4$/i.test(lowerName);
-      const isH264 = /h\.?264|mpeg4/i.test(format) || lowerName.endsWith('.mp4');
-
-      let label = 'Standard MP4';
-      if (height >= 700) label = `HD ${height}p MP4`;
-      else if (height >= 450 && !is512) label = `${height}p MP4`;
-      else if (is512) label = 'Fast Stream (512kb MP4)';
-      else if (lowerName.endsWith('.webm')) label = 'WebM Stream';
-      else if (lowerName.endsWith('.ogv')) label = 'Ogg Video';
-
-      const score =
-        (isH264 ? 1000 : 200) +
-        (is512 ? -150 : 250) +
-        Math.min(height, 1080) +
-        Math.min(Math.round(sizeBytes / (10 * 1024 * 1024)), 200);
-
-      return {
-        label,
-        format,
-        width: width || null,
-        height: height || null,
-        sizeBytes,
-        durationSeconds,
-        url: `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeArchivePath(name)}`,
-        score
-      };
-    })
-    .sort((a, b) => b.score - a.score);
-
-  const uniqueStreams: MovieDetail['streams'] = [];
-  const seenLabels = new Set<string>();
-  for (const s of videoCandidates) {
-    const key = `${s.label}:${s.height || 0}`;
-    if (!seenLabels.has(key) || uniqueStreams.length < 2) {
-      seenLabels.add(key);
-      uniqueStreams.push({
-        label: uniqueStreams.some((u) => u.label === s.label) ? `${s.label} (${Math.round(s.sizeBytes / (1024 * 1024))} MB)` : s.label,
-        url: s.url,
-        format: s.format,
-        width: s.width,
-        height: s.height,
-        sizeBytes: s.sizeBytes,
-        durationSeconds: s.durationSeconds
-      });
-    }
-    if (uniqueStreams.length >= 4) break;
-  }
-
-  const subtitles = files
-    .filter((f) => f.name && /\.vtt$/i.test(f.name))
-    .slice(0, 4)
-    .map((f, idx) => ({
-      label: String(f.name).replace(/\.[^.]+$/, '').slice(-24) || `Captions ${idx + 1}`,
-      lang: 'en',
-      format: 'vtt',
-      url: `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeArchivePath(String(f.name))}`
-    }));
-
-  const primaryStream = uniqueStreams[0] || null;
-  const durationMinutes =
-    primaryStream && primaryStream.durationSeconds > 60
-      ? Math.round(primaryStream.durationSeconds / 60)
-      : parseRuntimeMinutes(meta.runtime);
-
-  const yearRaw = meta.year ?? meta.date;
-  const yearNum = yearRaw ? parseInt(String(yearRaw).slice(0, 4), 10) : null;
-  const directorRaw = Array.isArray(meta.creator) ? meta.creator[0] : meta.creator;
-  const genres = extractGenreTags(meta.subject, 'Feature Film');
-
-  let related: MovieSummary[] = [];
-  try {
-    const matchedGenre = ARCHIVE_GENRES.find((g) =>
-      genres.some((tag) => tag.toLowerCase().includes(g.id) || g.label.toLowerCase().includes(tag.toLowerCase()))
-    );
-    const relList = await staticFetchWatchMovies(
-      { genre: matchedGenre ? matchedGenre.id : 'featured', sort: 'popular', page: 1, limit: 9 },
-      signal
-    );
-    related = relList.movies.filter((m) => m.id !== identifier).slice(0, 6);
-  } catch {
-    related = [];
-  }
-
-  return {
-    id: identifier,
-    source: 'archive',
-    playable: uniqueStreams.length > 0,
-    playbackType: 'full_movie',
-    title: stripHtml(meta.title || identifier),
-    year: yearNum && yearNum > 1880 && yearNum <= 2030 ? yearNum : null,
-    director: directorRaw ? stripHtml(directorRaw) : 'Internet Archive Cinema',
-    genres,
-    summary: stripHtml(meta.description) || 'Public-domain feature film streamed in full from the Internet Archive.',
-    posterUrl: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
-    rating: data.reviews?.info?.avg_rating ? Number(Number(data.reviews.info.avg_rating).toFixed(1)) : null,
-    reviewCount: data.reviews?.info?.num_reviews ? Number(data.reviews.info.num_reviews) : 0,
-    runtimeMinutes: durationMinutes,
-    licenseUrl: typeof meta.licenseurl === 'string' ? meta.licenseurl : null,
-    language: Array.isArray(meta.language) ? String(meta.language[0]) : typeof meta.language === 'string' ? meta.language : 'English',
-    externalUrl: `https://archive.org/details/${encodeURIComponent(identifier)}`,
-    streams: uniqueStreams,
-    subtitles,
-    related
-  };
-}
-
 interface TmdbRawItem {
   id: number;
   media_type?: string;
@@ -668,8 +269,18 @@ interface TmdbRawItem {
 async function getStaticTmdbGenreMaps(signal?: AbortSignal) {
   if (tmdbGenreCache) return tmdbGenreCache;
   const [movieGenres, tvGenres] = await Promise.all([
-    fetchTmdbDirect<{ genres?: { id: number; name: string }[] }>('/genre/movie/list', { language: 'en-US' }, undefined, signal),
-    fetchTmdbDirect<{ genres?: { id: number; name: string }[] }>('/genre/tv/list', { language: 'en-US' }, undefined, signal)
+    fetchTmdbDirect<{ genres?: { id: number; name: string }[] }>(
+      '/genre/movie/list',
+      { language: 'en-US' },
+      undefined,
+      signal
+    ),
+    fetchTmdbDirect<{ genres?: { id: number; name: string }[] }>(
+      '/genre/tv/list',
+      { language: 'en-US' },
+      undefined,
+      signal
+    )
   ]);
   tmdbGenreCache = {
     movie: new Map((movieGenres.genres || []).map((g) => [g.id, g.name])),
@@ -690,7 +301,8 @@ function normalizeTmdbItem(
   const genres = Array.isArray(item.genres)
     ? item.genres.map((g) => g.name)
     : (item.genre_ids || []).map((id) => lookup.get(id)).filter((g): g is string => Boolean(g));
-  const score = typeof item.vote_average === 'number' && item.vote_average > 0 ? Number(item.vote_average.toFixed(1)) : null;
+  const score =
+    typeof item.vote_average === 'number' && item.vote_average > 0 ? Number(item.vote_average.toFixed(1)) : null;
 
   return {
     id: String(item.id),
@@ -922,21 +534,15 @@ let publicServersCache: RawServersConfig | null = null;
 
 async function fetchPublicServersConfig(): Promise<RawServersConfig | null> {
   if (publicServersCache) return publicServersCache;
-  try {
-    const res = await fetch(`${import.meta.env.BASE_URL}servers.json`, { cache: 'no-store' });
-    if (!res.ok) return null;
-    const parsed = (await res.json()) as Partial<RawServersConfig>;
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.servers) || parsed.servers.length === 0) {
-      return null;
-    }
-    publicServersCache = {
-      servers: parsed.servers,
-      backups: Array.isArray(parsed.backups) ? parsed.backups : []
-    };
-    return publicServersCache;
-  } catch {
+  const parsed = bundledServers as Partial<RawServersConfig>;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.servers) || parsed.servers.length === 0) {
     return null;
   }
+  publicServersCache = {
+    servers: parsed.servers,
+    backups: Array.isArray(parsed.backups) ? parsed.backups : []
+  };
+  return publicServersCache;
 }
 
 async function loadStaticServersConfig(): Promise<{ source: string; config: RawServersConfig }> {
@@ -986,8 +592,9 @@ function sanitizeReferrer(value?: string): ReferrerPolicy {
 
 function renderTemplate(template: string | undefined, tokens: Record<string, string>): string | null {
   if (typeof template !== 'string' || !template.trim()) return null;
-  const replaced = template.replace(/\{(id|season|episode|autoplay|autoplayBit|start|title|uiScale)\}/g, (_, key: string) =>
-    encodeURIComponent(tokens[key] ?? '')
+  const replaced = template.replace(
+    /\{(id|season|episode|autoplay|autoplayBit|start|title|uiScale)\}/g,
+    (_, key: string) => encodeURIComponent(tokens[key] ?? '')
   );
   try {
     const parsed = new URL(replaced);
@@ -998,7 +605,11 @@ function renderTemplate(template: string | undefined, tokens: Record<string, str
   }
 }
 
-function normalizeServerList(entries: RawServerEntry[], type: MediaType, tokens: Record<string, string>): ResolvedServerEntry[] {
+function normalizeServerList(
+  entries: RawServerEntry[],
+  type: MediaType,
+  tokens: Record<string, string>
+): ResolvedServerEntry[] {
   const results: ResolvedServerEntry[] = [];
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;

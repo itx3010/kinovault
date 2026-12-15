@@ -25,19 +25,17 @@ function tmdbMovie(id, overrides = {}) {
 }
 
 const EXCLUDED_SAMPLES = [
-  tmdbMovie('1001', { source: 'archive', playbackType: 'full_movie', director: 'Internet Archive Cinema' }),
-  tmdbMovie('1002', { externalUrl: 'https://archive.org/details/night_of_the_living_dead' }),
-  tmdbMovie('1003', { genres: ['Free Movies', 'Drama'] }),
-  tmdbMovie('1004', { genres: ['free-movies'] }),
-  tmdbMovie('1005', { genres: ['Public-Domain'] }),
-  tmdbMovie('1006', { director: 'Internet Archive' }),
-  tmdbMovie('free-movies-99', {}),
-  tmdbMovie('1008', { posterUrl: 'https://archive.org/services/img/chaplin' }),
-  tmdbMovie('1009', { source: 'apple', playbackType: 'trailer' })
+  tmdbMovie('1001', { source: 'legacy', playbackType: 'external' }),
+  tmdbMovie('1002', { externalUrl: 'https://example.invalid/details/legacy_film' }),
+  tmdbMovie('non-numeric-id', {}),
+  tmdbMovie('1004', { posterUrl: 'https://example.invalid/services/img/legacy' }),
+  tmdbMovie('1005', { backdropUrl: 'https://example.invalid/bg/legacy.jpg' }),
+  tmdbMovie('1006', { source: 'apple', playbackType: 'trailer' }),
+  tmdbMovie('1007', { source: 'imdb', playbackType: 'external' })
 ];
 
-describe('Top 10 exclusion filter (frontend & backend)', () => {
-  it('excludes Internet Archive, Free Movies, public-domain, and non-TMDB entries', () => {
+describe('Top 10 strict TMDB filter (frontend & backend)', () => {
+  it('excludes non-TMDB, non-numeric, and untrusted-URL entries', () => {
     for (const sample of EXCLUDED_SAMPLES) {
       assert.equal(isFrontendExcluded(sample), true, `frontend should exclude ${sample.id}`);
       assert.equal(isBackendExcluded(sample), true, `backend should exclude ${sample.id}`);
@@ -47,10 +45,11 @@ describe('Top 10 exclusion filter (frontend & backend)', () => {
     assert.equal(isBackendExcluded(clean), false);
   });
 
-  it('filters excluded items before slicing to 10 so Top 10 stays full', () => {
+  it('filters excluded items before slicing to 10 and dedupes by mediaType + id', () => {
     const cleanList = Array.from({ length: 12 }, (_, idx) => tmdbMovie(2000 + idx));
     const mixed = [
       EXCLUDED_SAMPLES[0],
+      cleanList[0],
       cleanList[0],
       EXCLUDED_SAMPLES[2],
       ...cleanList.slice(1, 5),

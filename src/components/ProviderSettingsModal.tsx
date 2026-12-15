@@ -118,21 +118,6 @@ export function ProviderSettingsModal({ status, onClose, onUpdated }: ProviderSe
           <div className="provider-row">
             <div>
               <div className="provider-row-name">
-                {status?.watchProvider.name || 'Internet Archive Feature Films'}
-              </div>
-              <div className="provider-row-mode">
-                {status?.watchProvider.mode || 'Full-Length Streaming (Keyless)'}
-              </div>
-            </div>
-            <span className="status-badge">
-              <span className="live-dot" />
-              Active
-            </span>
-          </div>
-
-          <div className="provider-row">
-            <div>
-              <div className="provider-row-name">
                 {status?.releasesProvider.name || 'TMDB API'}
               </div>
               <div className="provider-row-mode">

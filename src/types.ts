@@ -1,9 +1,7 @@
-export type MovieSource = 'archive' | 'apple' | 'imdb' | 'tmdb';
+export type MovieSource = 'apple' | 'imdb' | 'tmdb';
 export type MediaType = 'movie' | 'tv';
-export type PlaybackType = 'full_movie' | 'embed' | 'trailer' | 'external';
-export type CatalogSource = 'tmdb' | 'archive';
+export type PlaybackType = 'embed' | 'trailer' | 'external';
 export type CatalogTab = 'home' | 'tv' | 'movies' | 'new' | 'mylist';
-export type WatchSort = 'popular' | 'rating' | 'newest' | 'title';
 
 export interface MovieSummary {
   id: string;
@@ -20,8 +18,6 @@ export interface MovieSummary {
   backdropUrl?: string | null;
   rating: number | null;
   tmdbScore?: number | null;
-  reviewCount?: number;
-  downloads?: number;
   runtimeMinutes: number | null;
   price?: string | null;
   trailerUrl?: string | null;
@@ -53,8 +49,6 @@ export interface SeasonSummary {
 
 export interface MovieDetail extends MovieSummary {
   contentRating?: string | null;
-  language?: string | null;
-  licenseUrl?: string | null;
   cast?: string[];
   youtubeKey?: string | null;
   numberOfSeasons?: number | null;
@@ -77,7 +71,6 @@ export interface TmdbFilterItem {
 }
 
 export interface GenresResponse {
-  watch: GenreItem[];
   releases: GenreItem[];
   tmdb: TmdbFilterItem[];
 }
@@ -94,12 +87,6 @@ export interface MovieListResponse {
 }
 
 export interface ProviderStatus {
-  watchProvider: {
-    id: string;
-    name: string;
-    mode: string;
-    active: boolean;
-  };
   releasesProvider: {
     id: string;
     name: string;

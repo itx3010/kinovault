@@ -16,7 +16,7 @@ after(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
-describe('KinoVault live API and streaming verification', () => {
+describe('KinoVault live API verification', () => {
   it('serves built frontend HTML at root', async () => {
     const res = await fetch(`${baseUrl}/`);
     assert.equal(res.status, 200);
@@ -26,51 +26,34 @@ describe('KinoVault live API and streaming verification', () => {
     assert.match(html, /KinoVault/);
   });
 
-  it('reports healthy live providers', async () => {
+  it('reports healthy live providers without legacy watch provider', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.status, 'ok');
-    assert.equal(data.providers.watchProvider.id, 'internet-archive');
-    assert.equal(data.providers.watchProvider.active, true);
+    assert.equal(data.providers.watchProvider, undefined);
+    assert.ok(data.providers.releasesProvider);
   });
 
-  it('lists genres for both watchable films and new releases', async () => {
+  it('lists genres for TMDB filters and new releases', async () => {
     const res = await fetch(`${baseUrl}/api/genres`);
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.ok(data.watch.length >= 8);
+    assert.equal(data.watch, undefined);
+    assert.ok(data.tmdb.length >= 8);
     assert.ok(data.releases.length >= 8);
   });
 
-  it('fetches featured full-length movies and verifies a live playable MP4 stream', async () => {
-    const listRes = await fetch(`${baseUrl}/api/watch/movies?genre=featured&limit=6`);
-    assert.equal(listRes.status, 200);
-    const listData = await listRes.json();
-    assert.ok(listData.movies.length >= 4);
-
-    const first = listData.movies[0];
-    assert.equal(first.source, 'archive');
-    assert.equal(first.playbackType, 'full_movie');
-    assert.ok(first.posterUrl.startsWith('https://archive.org/services/img/'));
-
-    const detailRes = await fetch(`${baseUrl}/api/watch/movie/${encodeURIComponent(first.id)}`);
-    assert.equal(detailRes.status, 200);
-    const detail = await detailRes.json();
-    assert.ok(detail.streams.length >= 1, 'Expected at least one direct video stream');
-    assert.ok(detail.streams[0].url.startsWith('https://archive.org/download/'));
-
-    const streamHead = await fetch(detail.streams[0].url, { method: 'HEAD' });
-    assert.equal(streamHead.status, 200);
-    assert.match(streamHead.headers.get('content-type') || '', /video\//);
-    assert.equal(streamHead.headers.get('accept-ranges'), 'bytes');
-  });
-
-  it('searches full playable movies on Internet Archive', async () => {
-    const res = await fetch(`${baseUrl}/api/watch/search?q=chaplin&limit=6`);
-    assert.equal(res.status, 200);
-    const data = await res.json();
-    assert.ok(data.movies.length >= 1);
+  it('returns 404 for removed legacy watch and subtitle endpoints', async () => {
+    for (const path of [
+      '/api/watch/movies?genre=featured',
+      '/api/watch/search?q=chaplin',
+      '/api/watch/movie/sample_id',
+      '/api/subtitle/sample_id/captions.vtt'
+    ]) {
+      const res = await fetch(`${baseUrl}${path}`);
+      assert.equal(res.status, 404, `Expected 404 for ${path}`);
+    }
   });
 
   it('fetches live new releases and searches IMDb', async () => {

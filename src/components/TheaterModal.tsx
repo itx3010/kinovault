@@ -16,7 +16,6 @@ import {
 import {
   fetchReleaseDetail,
   fetchTmdbDetail,
-  fetchWatchDetail,
   resolvePlayerUrls
 } from '../api';
 import type {
@@ -101,11 +100,9 @@ export function TheaterModal({
     setSelectedServerKey('primary:0');
 
     const loader =
-      movie.source === 'archive'
-        ? fetchWatchDetail(movie.id, controller.signal)
-        : movie.source === 'tmdb'
-          ? fetchTmdbDetail(mediaType, movie.id, controller.signal)
-          : fetchReleaseDetail(movie.source, movie.id, controller.signal);
+      movie.source === 'tmdb'
+        ? fetchTmdbDetail(mediaType, movie.id, controller.signal)
+        : fetchReleaseDetail(movie.source, movie.id, controller.signal);
 
     loader
       .then((data) => {
@@ -271,12 +268,8 @@ export function TheaterModal({
           <>
             <div className="theater-header">
               <div className="theater-header-left">
-                <span className={`hero-badge${activeMovie.playbackType === 'full_movie' ? '' : ' trailer'}`}>
-                  {activeMovie.playbackType === 'full_movie'
-                    ? 'Full Movie'
-                    : activeMovie.playbackType === 'trailer'
-                      ? 'Trailer'
-                      : 'Details'}
+                <span className="hero-badge trailer">
+                  {activeMovie.playbackType === 'trailer' ? 'Trailer' : 'Details'}
                 </span>
                 <h2 className="theater-header-title" title={activeMovie.title}>
                   {activeMovie.title}

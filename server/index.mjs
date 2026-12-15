@@ -3,13 +3,6 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ARCHIVE_GENRES,
-  getArchiveMovieDetail,
-  isValidArchiveId,
-  listArchiveMovies,
-  searchArchiveMovies
-} from './archive.mjs';
-import {
   APPLE_GENRES,
   TMDB_CATALOG_FILTERS,
   discoverTmdbCatalog,
@@ -78,12 +71,6 @@ async function readJsonBody(req, maxBytes = 8192) {
   });
 }
 
-function srtToVtt(srtText) {
-  const normalized = srtText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const converted = normalized.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-  return converted.startsWith('WEBVTT') ? converted : `WEBVTT\n\n${converted}`;
-}
-
 function serveStaticFile(res, pathname) {
   if (!existsSync(DIST_DIR)) {
     sendJson(res, 200, {
@@ -125,7 +112,6 @@ export function createAppServer() {
 
       if (pathname === '/api/genres' && req.method === 'GET') {
         return sendJson(res, 200, {
-          watch: ARCHIVE_GENRES.map(({ id, label }) => ({ id, label })),
           releases: APPLE_GENRES.map(({ id, label }) => ({ id, label })),
           tmdb: TMDB_CATALOG_FILTERS.map(({ id, label, mediaType, genreId }) => ({ id, label, mediaType, genreId }))
         });
@@ -195,58 +181,6 @@ export function createAppServer() {
         const overrideKey = typeof req.headers['x-tmdb-key'] === 'string' ? req.headers['x-tmdb-key'] : '';
         const result = await findByImdbId(imdbParam, overrideKey);
         return sendJson(res, 200, result);
-      }
-
-      if (pathname === '/api/watch/movies' && req.method === 'GET') {
-        const result = await listArchiveMovies({
-          genre: searchParams.get('genre') || 'featured',
-          sort: searchParams.get('sort') || 'popular',
-          page: searchParams.get('page') || 1,
-          limit: searchParams.get('limit') || 24
-        });
-        return sendJson(res, 200, result);
-      }
-
-      if (pathname === '/api/watch/search' && req.method === 'GET') {
-        const result = await searchArchiveMovies({
-          query: searchParams.get('q') || '',
-          page: searchParams.get('page') || 1,
-          limit: searchParams.get('limit') || 24
-        });
-        return sendJson(res, 200, result);
-      }
-
-      const watchDetailMatch = pathname.match(/^\/api\/watch\/movie\/([^/]+)$/);
-      if (watchDetailMatch && req.method === 'GET') {
-        const id = decodeURIComponent(watchDetailMatch[1]);
-        const detail = await getArchiveMovieDetail(id);
-        return sendJson(res, 200, detail);
-      }
-
-      const subtitleMatch = pathname.match(/^\/api\/subtitle\/([^/]+)\/(.+)$/);
-      if (subtitleMatch && req.method === 'GET') {
-        const id = decodeURIComponent(subtitleMatch[1]);
-        const file = decodeURIComponent(subtitleMatch[2]);
-        if (!isValidArchiveId(id) || file.includes('..') || !/\.(vtt|srt)$/i.test(file)) {
-          return sendJson(res, 400, { error: 'Invalid subtitle path' });
-        }
-        const upstreamUrl = `https://archive.org/download/${encodeURIComponent(id)}/${file
-          .split('/')
-          .map((s) => encodeURIComponent(s))
-          .join('/')}`;
-        const upstream = await fetch(upstreamUrl);
-        if (!upstream.ok) {
-          return sendJson(res, 404, { error: 'Subtitle track unavailable' });
-        }
-        const text = await upstream.text();
-        const vtt = file.toLowerCase().endsWith('.srt') ? srtToVtt(text) : text;
-        res.writeHead(200, {
-          'Content-Type': 'text/vtt; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
-          'X-Content-Type-Options': 'nosniff'
-        });
-        res.end(vtt);
-        return;
       }
 
       if (pathname === '/api/releases/movies' && req.method === 'GET') {

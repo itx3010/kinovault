@@ -114,7 +114,7 @@ export function NetflixPlayer({
 
   const [captionOptions, setCaptionOptions] = useState<CaptionOption[]>(() =>
     subtitles.map((track, idx) => ({
-      id: `archive:${idx}`,
+      id: `track:${idx}`,
       label: track.label || track.lang || `Track ${idx + 1}`,
       cues: null,
       url: track.url

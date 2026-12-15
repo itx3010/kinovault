@@ -9,13 +9,10 @@ import {
   staticFetchTmdbDetail,
   staticFetchTmdbDiscover,
   staticFetchTmdbTrending,
-  staticFetchWatchDetail,
-  staticFetchWatchMovies,
   staticResolveImdbId,
   staticResolvePlayerUrls,
   staticSaveTmdbKey,
-  staticSearchTmdbCatalog,
-  staticSearchWatchMovies
+  staticSearchTmdbCatalog
 } from './staticApi';
 import type {
   GenresResponse,
@@ -25,8 +22,7 @@ import type {
   MovieListResponse,
   MovieSource,
   PlayerResolveResponse,
-  ProviderStatus,
-  WatchSort
+  ProviderStatus
 } from './types';
 
 export {
@@ -68,35 +64,6 @@ export async function saveTmdbKey(tmdbKey: string): Promise<{ ok: boolean; statu
     throw new Error(data.error || `Unable to update API key (${res.status})`);
   }
   return data;
-}
-
-export function fetchWatchMovies(
-  params: { genre: string; sort: WatchSort; page: number; limit?: number },
-  signal?: AbortSignal
-): Promise<MovieListResponse> {
-  if (isStaticMode) return staticFetchWatchMovies(params, signal);
-  const sp = new URLSearchParams({
-    genre: params.genre,
-    sort: params.sort,
-    page: String(params.page),
-    limit: String(params.limit ?? 24)
-  });
-  return apiGet<MovieListResponse>(`/api/watch/movies?${sp.toString()}`, signal);
-}
-
-export function searchWatchMovies(
-  query: string,
-  page = 1,
-  signal?: AbortSignal
-): Promise<MovieListResponse> {
-  if (isStaticMode) return staticSearchWatchMovies(query, page, signal);
-  const sp = new URLSearchParams({ q: query, page: String(page), limit: '24' });
-  return apiGet<MovieListResponse>(`/api/watch/search?${sp.toString()}`, signal);
-}
-
-export function fetchWatchDetail(id: string, signal?: AbortSignal): Promise<MovieDetail> {
-  if (isStaticMode) return staticFetchWatchDetail(id, signal);
-  return apiGet<MovieDetail>(`/api/watch/movie/${encodeURIComponent(id)}`, signal);
 }
 
 export function fetchTmdbTrending(page = 1, signal?: AbortSignal): Promise<MovieListResponse> {

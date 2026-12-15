@@ -43,7 +43,7 @@ export async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000)
       ...options,
       signal: controller.signal,
       headers: {
-        'User-Agent': 'KinoVault/1.0 (+https://archive.org)',
+        'User-Agent': 'KinoVault/1.1',
         Accept: 'application/json',
         ...(options.headers || {})
       }
