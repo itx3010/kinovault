@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KinoVault</string>
+    <string name="title_activity_main">KinoVault</string>
+    <string name="package_name">com.itx3010.kinovault</string>
+    <string name="custom_url_scheme">com.itx3010.kinovault</string>
+</resources>
