@@ -4,8 +4,15 @@
       "name": "BingeAPI",
       "sandbox": false,
       "referrer": "no-referrer",
-      "movie": "https://bingeapi.st/embed/movie/{id}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0",
-      "tv": "https://bingeapi.st/embed/tv/{id}/{season}/{episode}?color=DC3545&theme=dark&autoplay={autoplayBit}&right_click=0"
+      "movie": "https://bingeapi.st/embed/movie/{id}?color=E50914&theme=dark&autoplay={autoplayBit}&title=0&episodes=0&next=0&pause_overlay=0&right_click=0",
+      "tv": "https://bingeapi.st/embed/tv/{id}/{season}/{episode}?color=E50914&theme=dark&autoplay={autoplayBit}&title=0&episodes=0&next=0&pause_overlay=0&right_click=0"
+    },
+    {
+      "name": "VidRift",
+      "sandbox": false,
+      "referrer": "strict-origin-when-cross-origin",
+      "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=KinoVault&brandColor=E50914&hide=title,server,lock,pip,cast&autoplay={autoplay}",
+      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=KinoVault&brandColor=E50914&hide=title,server,lock,pip,cast&autoplay={autoplay}"
     },
     {
       "name": "EmbedWave",
@@ -18,18 +25,12 @@
       "name": "VexEmbed",
       "sandbox": false,
       "referrer": "no-referrer",
-      "movie": "https://vexembed.cyou/movie/{id}?color=DC3545",
-      "tv": "https://vexembed.cyou/tv/{id}/{season}/{episode}?color=DC3545"
+      "movie": "https://vexembed.cyou/movie/{id}?color=E50914",
+      "tv": "https://vexembed.cyou/tv/{id}/{season}/{episode}?color=E50914"
     }
   ],
   "backups": [
-    {
-      "name": "VidRift",
-      "sandbox": false,
-      "referrer": "strict-origin-when-cross-origin",
-      "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}",
-      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=KinoVault&brandColor=DC3545&hide=lock,pip&autoplay={autoplay}"
-    },
+   
     {
       "name": "VidCore",
       "sandbox": true,
