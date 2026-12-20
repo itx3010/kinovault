@@ -1,8 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent, TouchEvent as ReactTouchEvent } from 'react';
 import {
   AlertCircle,
+  ArrowUp,
   Bookmark,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   History,
   Info,
@@ -12,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Shuffle,
   SlidersHorizontal,
   Star,
   WifiOff,
@@ -29,6 +34,8 @@ import { CatalogRow } from './components/CatalogRow';
 import { ContinueWatchingRow } from './components/ContinueWatchingRow';
 import { MovieCard } from './components/MovieCard';
 import { Top10Row } from './components/Top10Row';
+import { WebIntroSplash } from './components/WebIntroSplash';
+import { isWebsiteRuntime } from './runtime';
 import {
   addRecentSearch,
   clearRecentSearches,
@@ -117,8 +124,28 @@ const NAV_ITEMS: { id: CatalogTab; label: string }[] = [
   { id: 'mylist', label: 'My List' }
 ];
 
+interface ToastState {
+  id: number;
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
 const HERO_ROTATE_MS = 8500;
 const SEARCH_DEBOUNCE_MS = 300;
+const TOAST_DURATION_MS = 3200;
+
+function findGenreIdByName(name: string, mediaType: MediaType): string | null {
+  const clean = name.trim().toLowerCase();
+  if (!clean) return null;
+  const options = mediaType === 'tv' ? TV_GENRE_OPTIONS : MOVIE_GENRE_OPTIONS;
+  const exact = options.find((opt) => opt.id && opt.label.toLowerCase() === clean);
+  if (exact) return exact.id;
+  const partial = options.find(
+    (opt) => opt.id && (opt.label.toLowerCase().includes(clean) || clean.includes(opt.label.toLowerCase()))
+  );
+  return partial ? partial.id : null;
+}
 
 function formatRuntime(minutes: number | null | undefined): string | null {
   if (!minutes || minutes <= 0) return null;
@@ -197,6 +224,10 @@ export function App() {
   const [selectedGenre, setSelectedGenre] = useState('');
   const [browseSort, setBrowseSort] = useState<BrowseSort>('popular');
   const [scrolled, setScrolled] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+  const [introDone, setIntroDone] = useState(() => !isWebsiteRuntime());
+  const [shuffleSpinning, setShuffleSpinning] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine === false : false
   );
@@ -231,7 +262,30 @@ export function App() {
 
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
+  const heroTouchStartXRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const rowsCacheRef = useRef<Map<CatalogTab, LoadedRow[]>>(new Map());
+
+  const showToast = useCallback((message: string, actionLabel?: string, onAction?: () => void) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ id: Date.now(), message, actionLabel, onAction });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, TOAST_DURATION_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const filteredRecentSearches = useMemo(() => {
     const q = searchInput.trim().toLowerCase();
@@ -266,6 +320,13 @@ export function App() {
   const handleSelectMovie = useCallback(
     (movie: MovieSummary) => {
       openMovieModal(movie, false);
+    },
+    [openMovieModal]
+  );
+
+  const handleMoreInfoMovie = useCallback(
+    (movie: MovieSummary) => {
+      openMovieModal(movie, true);
     },
     [openMovieModal]
   );
@@ -310,7 +371,14 @@ export function App() {
   }, [selectedMovie, settingsOpen]);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 18);
+    const onScroll = () => {
+      const y = window.scrollY;
+      setScrolled(y > 18);
+      setShowBackToTop(y > 520);
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const pct = docHeight > 0 ? Math.max(0, Math.min(1, y / docHeight)) : 0;
+      headerRef.current?.style.setProperty('--scroll-pct', pct.toFixed(4));
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -508,15 +576,45 @@ export function App() {
 
   const savedKeys = useMemo(() => new Set(watchlist.map(movieKey)), [watchlist]);
 
-  const toggleWatchlist = useCallback((movie: MovieSummary) => {
-    setWatchlist((prev) => {
-      const key = movieKey(movie);
-      const exists = prev.some((item) => movieKey(item) === key);
-      const next = exists ? prev.filter((item) => movieKey(item) !== key) : [movie, ...prev];
-      saveWatchlist(next);
-      return next;
-    });
-  }, []);
+  const toggleWatchlist = useCallback(
+    (movie: MovieSummary) => {
+      let removed = false;
+      setWatchlist((prev) => {
+        const key = movieKey(movie);
+        const exists = prev.some((item) => movieKey(item) === key);
+        removed = exists;
+        const next = exists ? prev.filter((item) => movieKey(item) !== key) : [movie, ...prev];
+        saveWatchlist(next);
+        return next;
+      });
+
+      if (removed) {
+        showToast(`Removed "${movie.title}" from My List`, 'Undo', () => {
+          setWatchlist((prev) => {
+            const key = movieKey(movie);
+            if (prev.some((item) => movieKey(item) === key)) return prev;
+            const restored = [movie, ...prev];
+            saveWatchlist(restored);
+            return restored;
+          });
+          setToast(null);
+        });
+      } else {
+        showToast(`Added "${movie.title}" to My List`, 'View List', () => {
+          setTab('mylist');
+          setSelectedGenre('');
+          setBrowseSort('popular');
+          setSearchInput('');
+          setDebouncedQuery('');
+          setSearchFocused(false);
+          setSearchOpen(false);
+          setToast(null);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+    },
+    [showToast]
+  );
 
   const handleProgressUpdate = useCallback((movie: MovieSummary, currentTime: number, duration: number) => {
     setProgressMap(saveProgressEntry(movie, currentTime, duration));
@@ -526,8 +624,58 @@ export function App() {
     setProgressMap(recordWatchOpen(movie, options));
   }, []);
 
-  const handleRemoveProgress = useCallback((key: string) => {
-    setProgressMap(removeProgressEntry(key));
+  const handleRemoveProgress = useCallback(
+    (key: string) => {
+      const removedEntry = progressMap[key];
+      setProgressMap(removeProgressEntry(key));
+      if (removedEntry?.movie?.title) {
+        showToast(`Removed "${removedEntry.movie.title}" from Continue Watching`);
+      }
+    },
+    [progressMap, showToast]
+  );
+
+  const handleSurpriseMe = useCallback(() => {
+    const seen = new Set<string>();
+    const pool: MovieSummary[] = [];
+    for (const row of rows) {
+      for (const item of row.movies) {
+        const k = movieKey(item);
+        if (!seen.has(k)) {
+          seen.add(k);
+          pool.push(item);
+        }
+      }
+    }
+    if (pool.length === 0) {
+      for (const item of [...gridMovies, ...watchlist]) {
+        const k = movieKey(item);
+        if (!seen.has(k)) {
+          seen.add(k);
+          pool.push(item);
+        }
+      }
+    }
+    if (pool.length === 0) return;
+
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    setShuffleSpinning(true);
+    window.setTimeout(() => setShuffleSpinning(false), 420);
+    openMovieModal(picked, false);
+    showToast(`Surprise pick: ${picked.title}`);
+  }, [rows, gridMovies, watchlist, openMovieModal, showToast]);
+
+  const handleJumpGenre = useCallback((genreName: string, mediaType: MediaType) => {
+    const genreId = findGenreIdByName(genreName, mediaType);
+    if (!genreId) return;
+    setTab(mediaType === 'tv' ? 'tv' : 'movies');
+    setSelectedGenre(genreId);
+    setBrowseSort('popular');
+    setSearchInput('');
+    setDebouncedQuery('');
+    setSearchFocused(false);
+    setSearchOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const heroCandidates = useMemo(() => {
@@ -743,9 +891,59 @@ export function App() {
     </div>
   );
 
+  const handleHeroStep = useCallback(
+    (delta: -1 | 1) => {
+      if (heroCandidates.length <= 1) return;
+      setHeroIndex((prev) => (prev + delta + heroCandidates.length) % heroCandidates.length);
+    },
+    [heroCandidates.length]
+  );
+
+  const handleHeroPointerMove = useCallback((e: ReactPointerEvent<HTMLElement>) => {
+    if (e.pointerType !== 'mouse') return;
+    const el = heroRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    el.style.setProperty('--hero-px', `${(-nx * 18).toFixed(1)}px`);
+    el.style.setProperty('--hero-py', `${(-ny * 12).toFixed(1)}px`);
+  }, []);
+
+  const handleHeroPointerLeave = useCallback(() => {
+    const el = heroRef.current;
+    if (!el) return;
+    el.style.setProperty('--hero-px', '0px');
+    el.style.setProperty('--hero-py', '0px');
+  }, []);
+
+  const handleHeroTouchStart = useCallback((e: ReactTouchEvent<HTMLElement>) => {
+    heroTouchStartXRef.current = e.touches[0]?.clientX ?? null;
+  }, []);
+
+  const handleHeroTouchEnd = useCallback(
+    (e: ReactTouchEvent<HTMLElement>) => {
+      const startX = heroTouchStartXRef.current;
+      heroTouchStartXRef.current = null;
+      if (startX === null || heroCandidates.length <= 1) return;
+      const endX = e.changedTouches[0]?.clientX;
+      if (typeof endX !== 'number') return;
+      const delta = endX - startX;
+      if (Math.abs(delta) >= 48) {
+        handleHeroStep(delta < 0 ? 1 : -1);
+      }
+    },
+    [heroCandidates.length, handleHeroStep]
+  );
+
+  const hasSurprisePool = rows.length > 0 || gridMovies.length > 0 || watchlist.length > 0;
+
   return (
-    <div className="nf-app">
-      <header className={`nf-header${solidHeader ? ' solid' : ''}`}>
+    <div className={`nf-app${introDone ? ' is-ready' : ' is-intro-active'}`}>
+      <WebIntroSplash onComplete={() => setIntroDone(true)} />
+
+      <header ref={headerRef} className={`nf-header${solidHeader ? ' solid' : ''}`}>
         <div className="nf-header-left">
           <button
             type="button"
@@ -765,7 +963,12 @@ export function App() {
                 aria-current={!isSearching && tab === item.id ? 'page' : undefined}
                 onClick={() => handleTabChange(item.id)}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.id === 'mylist' && watchlist.length > 0 ? (
+                  <span key={watchlist.length} className="nf-nav-badge tabular" aria-label={`${watchlist.length} saved`}>
+                    {watchlist.length}
+                  </span>
+                ) : null}
               </button>
             ))}
             <button type="button" className="nf-nav-link" onClick={handleJumpTop10}>
@@ -885,6 +1088,17 @@ export function App() {
 
           <button
             type="button"
+            className={`nf-header-icon-btn nf-shuffle-btn${shuffleSpinning ? ' is-spinning' : ''}`}
+            aria-label="Surprise me with a random title"
+            title="Surprise me"
+            disabled={!hasSurprisePool}
+            onClick={handleSurpriseMe}
+          >
+            <Shuffle size={17} />
+          </button>
+
+          <button
+            type="button"
             className="nf-header-icon-btn"
             aria-label="Settings"
             title="Settings"
@@ -893,6 +1107,7 @@ export function App() {
             <SlidersHorizontal size={18} />
           </button>
         </div>
+        <div className="nf-scroll-progress" aria-hidden="true" />
       </header>
 
       {isOffline ? (
@@ -964,6 +1179,7 @@ export function App() {
                         saved={savedKeys.has(key)}
                         progress={progressMap[key]}
                         onSelect={handleSelectMovie}
+                        onMoreInfo={handleMoreInfoMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     );
@@ -1015,6 +1231,7 @@ export function App() {
                       saved={savedKeys.has(key)}
                       progress={progressMap[key]}
                       onSelect={handleSelectMovie}
+                      onMoreInfo={handleMoreInfoMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   );
@@ -1077,6 +1294,7 @@ export function App() {
                         saved={savedKeys.has(key)}
                         progress={progressMap[key]}
                         onSelect={handleSelectMovie}
+                        onMoreInfo={handleMoreInfoMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     );
@@ -1152,10 +1370,17 @@ export function App() {
               <>
                 {showHero && heroMovie ? (
                   <section
-                    className="nf-hero"
+                    ref={heroRef}
+                    className={`nf-hero${heroPaused ? ' is-paused' : ''}`}
                     aria-label="Featured title"
                     onMouseEnter={() => setHeroPaused(true)}
-                    onMouseLeave={() => setHeroPaused(false)}
+                    onMouseLeave={() => {
+                      setHeroPaused(false);
+                      handleHeroPointerLeave();
+                    }}
+                    onPointerMove={handleHeroPointerMove}
+                    onTouchStart={handleHeroTouchStart}
+                    onTouchEnd={handleHeroTouchEnd}
                     onFocusCapture={() => setHeroPaused(true)}
                     onBlurCapture={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -1207,11 +1432,25 @@ export function App() {
                             {formatRuntime(heroMovie.runtimeMinutes)}
                           </span>
                         ) : null}
-                        {heroMovie.genres.slice(0, 2).map((g) => (
-                          <span key={g} className="nf-hero-genre">
-                            {g}
-                          </span>
-                        ))}
+                        {heroMovie.genres.slice(0, 2).map((g) => {
+                          const heroMediaType: MediaType = heroMovie.mediaType === 'tv' ? 'tv' : 'movie';
+                          const canJump = Boolean(findGenreIdByName(g, heroMediaType));
+                          return canJump ? (
+                            <button
+                              key={g}
+                              type="button"
+                              className="nf-hero-genre-btn"
+                              title={`Browse ${g} ${heroMediaType === 'tv' ? 'TV Shows' : 'Movies'}`}
+                              onClick={() => handleJumpGenre(g, heroMediaType)}
+                            >
+                              {g}
+                            </button>
+                          ) : (
+                            <span key={g} className="nf-hero-genre">
+                              {g}
+                            </span>
+                          );
+                        })}
                       </div>
 
                       <p className="nf-hero-summary">{heroMovie.summary}</p>
@@ -1252,21 +1491,55 @@ export function App() {
 
                     <div className="nf-hero-right">
                       {heroCandidates.length > 1 ? (
-                        <div className="nf-hero-dots" role="tablist" aria-label="Featured spotlight switcher">
-                          {heroCandidates.map((cand, idx) => (
+                        <div className="nf-hero-controls">
+                          <div className="nf-hero-arrows" aria-label="Switch spotlight title">
                             <button
-                              key={movieKey(cand)}
                               type="button"
-                              role="tab"
-                              aria-selected={idx === heroIndex}
-                              aria-label={`Spotlight ${idx + 1}: ${cand.title}`}
-                              title={cand.title}
-                              className="nf-hero-dot"
-                              onClick={() => setHeroIndex(idx)}
+                              className="nf-hero-arrow"
+                              aria-label="Previous featured title"
+                              title="Previous spotlight"
+                              onClick={() => handleHeroStep(-1)}
                             >
-                              <span className="nf-hero-dot-bar" />
+                              <ChevronLeft size={16} />
                             </button>
-                          ))}
+                            <button
+                              type="button"
+                              className="nf-hero-arrow"
+                              aria-label="Next featured title"
+                              title="Next spotlight"
+                              onClick={() => handleHeroStep(1)}
+                            >
+                              <ChevronRight size={16} />
+                            </button>
+                          </div>
+
+                          <div className="nf-hero-dots" role="tablist" aria-label="Featured spotlight switcher">
+                            {heroCandidates.map((cand, idx) => {
+                              const active = idx === heroIndex;
+                              return (
+                                <button
+                                  key={movieKey(cand)}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={active}
+                                  aria-label={`Spotlight ${idx + 1}: ${cand.title}`}
+                                  title={cand.title}
+                                  className="nf-hero-dot"
+                                  onClick={() => setHeroIndex(idx)}
+                                >
+                                  <span className="nf-hero-dot-bar">
+                                    {active ? (
+                                      <span
+                                        key={heroIndex}
+                                        className="nf-hero-dot-fill"
+                                        style={{ animationDuration: `${HERO_ROTATE_MS}ms` }}
+                                      />
+                                    ) : null}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       ) : null}
                       <div className="nf-maturity-badge tabular">
@@ -1294,6 +1567,7 @@ export function App() {
                       savedKeys={savedKeys}
                       progressMap={progressMap}
                       onSelect={handleSelectMovie}
+                      onMoreInfo={handleMoreInfoMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ) : null}
@@ -1306,6 +1580,7 @@ export function App() {
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
                         onSelect={handleSelectMovie}
+                        onMoreInfo={handleMoreInfoMovie}
                         onToggleSave={toggleWatchlist}
                       />
                       <Top10Row
@@ -1314,6 +1589,7 @@ export function App() {
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
                         onSelect={handleSelectMovie}
+                        onMoreInfo={handleMoreInfoMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     </div>
@@ -1327,6 +1603,7 @@ export function App() {
                       progressMap={progressMap}
                       reloadSignal={reloadTick}
                       onSelect={handleSelectMovie}
+                      onMoreInfo={handleMoreInfoMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ) : null}
@@ -1339,6 +1616,7 @@ export function App() {
                       progressMap={progressMap}
                       reloadSignal={reloadTick}
                       onSelect={handleSelectMovie}
+                      onMoreInfo={handleMoreInfoMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ) : null}
@@ -1351,6 +1629,7 @@ export function App() {
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
                         onSelect={handleSelectMovie}
+                        onMoreInfo={handleMoreInfoMovie}
                         onToggleSave={toggleWatchlist}
                       />
                       <Top10Row
@@ -1359,6 +1638,7 @@ export function App() {
                         progressMap={progressMap}
                         reloadSignal={reloadTick}
                         onSelect={handleSelectMovie}
+                        onMoreInfo={handleMoreInfoMovie}
                         onToggleSave={toggleWatchlist}
                       />
                     </div>
@@ -1373,6 +1653,7 @@ export function App() {
                       progressMap={progressMap}
                       variant={row.variant}
                       onSelect={handleSelectMovie}
+                      onMoreInfo={handleMoreInfoMovie}
                       onToggleSave={toggleWatchlist}
                     />
                   ))}
@@ -1389,6 +1670,37 @@ export function App() {
           <span className="nf-footer-note">Powered by TMDB metadata</span>
         </div>
       </footer>
+
+      {showBackToTop && !selectedMovie && !settingsOpen ? (
+        <button
+          type="button"
+          className="nf-back-to-top"
+          aria-label="Back to top"
+          title="Back to top"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+        >
+          <ArrowUp size={18} />
+        </button>
+      ) : null}
+
+      {toast ? (
+        <div key={toast.id} className="nf-toast" role="status" aria-live="polite">
+          <span className="nf-toast-text">{toast.message}</span>
+          {toast.actionLabel && toast.onAction ? (
+            <button type="button" className="nf-toast-action" onClick={toast.onAction}>
+              {toast.actionLabel}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="nf-toast-close"
+            aria-label="Dismiss notification"
+            onClick={() => setToast(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      ) : null}
 
       {selectedMovie ? (
         <Suspense fallback={<ModalFallback />}>

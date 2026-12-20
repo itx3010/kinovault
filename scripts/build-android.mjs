@@ -122,6 +122,7 @@ run(npmCmd, ['run', 'build'], {
   env: {
     ...process.env,
     VITE_STATIC_MODE: 'true',
+    VITE_PLATFORM: 'android',
     VITE_TMDB_API_KEY: tmdbKey
   }
 });

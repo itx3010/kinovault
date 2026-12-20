@@ -4,6 +4,7 @@ import { formatTimeLeft } from '../captions';
 import { movieKey } from '../storage';
 import type { MovieSummary, WatchProgress } from '../types';
 import { PosterImage } from './PosterImage';
+import { useHorizontalDragScroll, useInViewReveal } from './useInteractiveRow';
 
 interface ContinueWatchingRowProps {
   progressMap: Record<string, WatchProgress>;
@@ -22,9 +23,13 @@ function subtitleFor(progress: WatchProgress): string {
 }
 
 export function ContinueWatchingRow({ progressMap, onResume, onRemove }: ContinueWatchingRowProps) {
+  const rowRef = useRef<HTMLElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [canPrev, setCanPrev] = useState(false);
   const [canNext, setCanNext] = useState(true);
+  const revealed = useInViewReveal(rowRef);
+  const { dragging, isScrollable, scrollProgress, syncMetrics, dragHandlers } =
+    useHorizontalDragScroll(scrollerRef);
 
   const entries = useMemo(
     () =>
@@ -39,7 +44,8 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
     if (!el) return;
     setCanPrev(el.scrollLeft > 12);
     setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 12);
-  }, []);
+    syncMetrics();
+  }, [syncMetrics]);
 
   useEffect(() => {
     updateScrollState();
@@ -56,9 +62,21 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
   if (entries.length === 0) return null;
 
   return (
-    <section className="nf-row" aria-label="Continue Watching">
+    <section
+      ref={rowRef}
+      className={`nf-row nf-reveal-row${revealed ? ' is-revealed' : ''}`}
+      aria-label="Continue Watching"
+    >
       <div className="nf-row-header">
         <h2 className="nf-row-title">Continue Watching</h2>
+        {isScrollable ? (
+          <div className="nf-row-meter" aria-hidden="true">
+            <span
+              className="nf-row-meter-thumb"
+              style={{ transform: `translateX(${Math.round(scrollProgress * 220)}%)` }}
+            />
+          </div>
+        ) : null}
       </div>
       <div className="nf-row-rail">
         {canPrev ? (
@@ -73,7 +91,12 @@ export function ContinueWatchingRow({ progressMap, onResume, onRemove }: Continu
           </button>
         ) : null}
 
-        <div ref={scrollerRef} className="nf-row-track cw-track" onScroll={updateScrollState}>
+        <div
+          ref={scrollerRef}
+          className={`nf-row-track cw-track${dragging ? ' is-dragging' : ''}`}
+          onScroll={updateScrollState}
+          {...dragHandlers}
+        >
           {entries.map(([key, progress]) => {
             const { movie } = progress;
             const hasTimedProgress = progress.duration > 0 && progress.currentTime > 0;

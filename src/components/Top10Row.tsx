@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Info,
   Play,
   Plus,
   RefreshCw,
@@ -23,6 +24,7 @@ import type { RankChange } from '../storage';
 import { filterTop10Movies } from '../top10Filter';
 import type { MediaType, MovieSummary, Top10Range, WatchProgress } from '../types';
 import { PosterImage } from './PosterImage';
+import { applyCardTilt, resetCardTilt, useHorizontalDragScroll, useInViewReveal } from './useInteractiveRow';
 
 interface Top10RowProps {
   type: MediaType;
@@ -31,6 +33,7 @@ interface Top10RowProps {
   progressMap: Record<string, WatchProgress>;
   reloadSignal?: number;
   onSelect: (movie: MovieSummary) => void;
+  onMoreInfo?: (movie: MovieSummary) => void;
   onToggleSave: (movie: MovieSummary) => void;
 }
 
@@ -53,6 +56,7 @@ interface Top10CardProps {
   progress?: WatchProgress;
   rankChange?: RankChange;
   onSelect: (movie: MovieSummary) => void;
+  onMoreInfo?: (movie: MovieSummary) => void;
   onToggleSave: (movie: MovieSummary) => void;
 }
 
@@ -64,6 +68,7 @@ const Top10Card = memo(function Top10Card({
   progress,
   rankChange,
   onSelect,
+  onMoreInfo,
   onToggleSave
 }: Top10CardProps) {
   const isTopThree = rank <= 3;
@@ -93,11 +98,13 @@ const Top10Card = memo(function Top10Card({
       </svg>
 
       <div
-        className="nf-top10-poster"
+        className="nf-top10-poster nf-tilt-card"
         role="button"
         tabIndex={0}
         aria-label={`Number ${rank}: ${movie.title}`}
         onClick={() => onSelect(movie)}
+        onPointerMove={(e) => applyCardTilt(e)}
+        onPointerLeave={resetCardTilt}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -106,6 +113,7 @@ const Top10Card = memo(function Top10Card({
         }}
       >
         <PosterImage src={movie.posterUrl} title={movie.title} year={movie.year} />
+        <div className="nf-tile-sheen" aria-hidden="true" />
 
         <div className="top10-badges-top">
           {isNewRelease ? (
@@ -172,7 +180,7 @@ const Top10Card = memo(function Top10Card({
             </button>
             <button
               type="button"
-              className="nf-circle-btn"
+              className={`nf-circle-btn${saved ? ' saved' : ''}`}
               aria-label={saved ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
               aria-pressed={saved}
               title={saved ? 'In My List' : '+ My List'}
@@ -183,6 +191,20 @@ const Top10Card = memo(function Top10Card({
             >
               {saved ? <Check size={14} /> : <Plus size={14} />}
             </button>
+            {onMoreInfo ? (
+              <button
+                type="button"
+                className="nf-circle-btn info"
+                aria-label={`More info about ${movie.title}`}
+                title="Details & cast"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMoreInfo(movie);
+                }}
+              >
+                <Info size={14} />
+              </button>
+            ) : null}
           </div>
 
           <div className="nf-tile-title" title={movie.title}>
@@ -223,6 +245,7 @@ export function Top10Row({
   progressMap,
   reloadSignal = 0,
   onSelect,
+  onMoreInfo,
   onToggleSave
 }: Top10RowProps) {
   const [range, setRange] = useState<Top10Range>(() => loadTop10Range(type));
@@ -231,9 +254,13 @@ export function Top10Row({
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
+  const rowRef = useRef<HTMLElement | null>(null);
   const scrollerRef = useRef<HTMLOListElement | null>(null);
   const [canPrev, setCanPrev] = useState(false);
   const [canNext, setCanNext] = useState(true);
+  const revealed = useInViewReveal(rowRef);
+  const { dragging, isScrollable, scrollProgress, syncMetrics, dragHandlers } =
+    useHorizontalDragScroll(scrollerRef);
 
   const heading = type === 'tv' ? 'Top 10 TV Shows' : 'Top 10 Movies';
 
@@ -275,7 +302,8 @@ export function Top10Row({
     if (!el) return;
     setCanPrev(el.scrollLeft > 12);
     setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 12);
-  }, []);
+    syncMetrics();
+  }, [syncMetrics]);
 
   useEffect(() => {
     updateScrollState();
@@ -305,26 +333,41 @@ export function Top10Row({
   }
 
   return (
-    <section id={id} className="nf-row top10-section" aria-label={heading}>
+    <section
+      ref={rowRef}
+      id={id}
+      className={`nf-row top10-section nf-reveal-row${revealed ? ' is-revealed' : ''}`}
+      aria-label={heading}
+    >
       <div className="top10-header">
         <h2 className="nf-row-title">{heading}</h2>
-        <div className="top10-range-toggle" role="group" aria-label={`${heading} time window`}>
-          <button
-            type="button"
-            className={`top10-range-btn${range === 'day' ? ' active' : ''}`}
-            aria-pressed={range === 'day'}
-            onClick={() => handleRangeChange('day')}
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            className={`top10-range-btn${range === 'week' ? ' active' : ''}`}
-            aria-pressed={range === 'week'}
-            onClick={() => handleRangeChange('week')}
-          >
-            This Week
-          </button>
+        <div className="top10-header-controls">
+          {!loading && !error && isScrollable ? (
+            <div className="nf-row-meter" aria-hidden="true">
+              <span
+                className="nf-row-meter-thumb"
+                style={{ transform: `translateX(${Math.round(scrollProgress * 220)}%)` }}
+              />
+            </div>
+          ) : null}
+          <div className="top10-range-toggle" role="group" aria-label={`${heading} time window`}>
+            <button
+              type="button"
+              className={`top10-range-btn${range === 'day' ? ' active' : ''}`}
+              aria-pressed={range === 'day'}
+              onClick={() => handleRangeChange('day')}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className={`top10-range-btn${range === 'week' ? ' active' : ''}`}
+              aria-pressed={range === 'week'}
+              onClick={() => handleRangeChange('week')}
+            >
+              This Week
+            </button>
+          </div>
         </div>
       </div>
 
@@ -367,9 +410,10 @@ export function Top10Row({
 
           <ol
             ref={scrollerRef}
-            className="nf-row-track top10"
+            className={`nf-row-track top10${dragging ? ' is-dragging' : ''}`}
             aria-label={`${heading} (${range === 'day' ? 'Today' : 'This Week'})`}
             onScroll={updateScrollState}
+            {...dragHandlers}
           >
             {movies.map((movie, idx) => {
               const key = movieKey(movie);
@@ -383,6 +427,7 @@ export function Top10Row({
                   progress={progressMap[key]}
                   rankChange={rankChanges[String(movie.id)]}
                   onSelect={onSelect}
+                  onMoreInfo={onMoreInfo}
                   onToggleSave={onToggleSave}
                 />
               );
