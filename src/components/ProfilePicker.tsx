@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { PROFILE_AVATAR_IDS, PROFILE_COLORS } from '../storage';
 import type { UserProfile } from '../types';
@@ -23,8 +23,15 @@ type EditorMode =
   | { kind: 'add' }
   | { kind: 'edit'; profile: UserProfile };
 
-const SELECT_HOLD_MS = 260;
-const EXIT_FADE_MS = 380;
+interface LaunchingState {
+  profile: UserProfile;
+  fromX: number;
+  fromY: number;
+  phase: 'start' | 'center' | 'fade';
+}
+
+const CENTER_HOLD_MS = 580;
+const FADE_OUT_MS = 460;
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -45,7 +52,7 @@ export function ProfilePicker({
   const [manageMode, setManageMode] = useState(initialManage);
   const [editor, setEditor] = useState<EditorMode>({ kind: 'closed' });
   const [hoveredColor, setHoveredColor] = useState<string | null>(null);
-  const [enteringProfile, setEnteringProfile] = useState<UserProfile | null>(null);
+  const [launching, setLaunching] = useState<LaunchingState | null>(null);
   const [exiting, setExiting] = useState(false);
 
   const [draftName, setDraftName] = useState('');
@@ -53,18 +60,20 @@ export function ProfilePicker({
   const [draftColor, setDraftColor] = useState<string>(PROFILE_COLORS[0]);
   const [draftKids, setDraftKids] = useState(false);
 
+  const rafRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const doneTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
       if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
       if (doneTimerRef.current !== null) window.clearTimeout(doneTimerRef.current);
     };
   }, []);
 
   const triggerClose = useCallback(() => {
-    if (!canClose || !onClose || exiting) return;
+    if (!canClose || !onClose || exiting || launching) return;
     if (prefersReducedMotion()) {
       onClose();
       return;
@@ -73,25 +82,39 @@ export function ProfilePicker({
     doneTimerRef.current = window.setTimeout(() => {
       onClose();
     }, 260);
-  }, [canClose, onClose, exiting]);
+  }, [canClose, onClose, exiting, launching]);
 
   const triggerSelectProfile = useCallback(
-    (profile: UserProfile) => {
-      if (enteringProfile || exiting) return;
+    (profile: UserProfile, e: ReactMouseEvent<HTMLButtonElement>) => {
+      if (launching || exiting) return;
       if (prefersReducedMotion()) {
         onSelectProfile(profile);
         return;
       }
-      setEnteringProfile(profile);
+
+      const tile = (e.currentTarget.querySelector('.nf-profile-tile') as HTMLElement | null) || e.currentTarget;
+      const rect = tile.getBoundingClientRect();
+      const fromX = Math.round(rect.left + rect.width / 2 - window.innerWidth / 2);
+      const fromY = Math.round(rect.top + rect.height / 2 - window.innerHeight / 2);
+
       setHoveredColor(profile.color);
+      setLaunching({ profile, fromX, fromY, phase: 'start' });
+
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = window.requestAnimationFrame(() => {
+          setLaunching((prev) => (prev ? { ...prev, phase: 'center' } : null));
+        });
+      });
+
       holdTimerRef.current = window.setTimeout(() => {
+        setLaunching((prev) => (prev ? { ...prev, phase: 'fade' } : null));
         setExiting(true);
         doneTimerRef.current = window.setTimeout(() => {
           onSelectProfile(profile);
-        }, EXIT_FADE_MS);
-      }, SELECT_HOLD_MS);
+        }, FADE_OUT_MS);
+      }, CENTER_HOLD_MS);
     },
-    [enteringProfile, exiting, onSelectProfile]
+    [launching, exiting, onSelectProfile]
   );
 
   useEffect(() => {
@@ -142,12 +165,12 @@ export function ProfilePicker({
   };
 
   const gateStyle = {
-    '--gate-glow': hoveredColor || enteringProfile?.color || '#e50914'
+    '--gate-glow': hoveredColor || launching?.profile.color || '#e50914'
   } as CSSProperties;
 
   return (
     <div
-      className={`nf-profile-gate${enteringProfile ? ' is-entering' : ''}${exiting ? ' is-exiting' : ''}`}
+      className={`nf-profile-gate${launching ? ' is-entering' : ''}${exiting ? ' is-exiting' : ''}`}
       style={gateStyle}
       role="dialog"
       aria-modal="true"
@@ -157,7 +180,7 @@ export function ProfilePicker({
 
       <div className="nf-profile-topbar">
         <span className="nf-logo nf-profile-brand">101</span>
-        {canClose && onClose && !enteringProfile ? (
+        {canClose && onClose && !launching ? (
           <button
             type="button"
             className="icon-btn nf-profile-close"
@@ -169,6 +192,31 @@ export function ProfilePicker({
           </button>
         ) : null}
       </div>
+
+      {launching ? (
+        <div
+          className={`nf-profile-launch is-${launching.phase}`}
+          style={
+            {
+              '--launch-x': `${launching.fromX}px`,
+              '--launch-y': `${launching.fromY}px`,
+              '--profile-accent': launching.profile.color
+            } as CSSProperties
+          }
+          aria-hidden="true"
+        >
+          <div className="nf-profile-launch-aura" />
+          <div className="nf-profile-launch-tile">
+            <ProfileAvatar
+              avatarId={launching.profile.avatarId}
+              color={launching.profile.color}
+              size="lg"
+              isKids={Boolean(launching.profile.isKids)}
+            />
+          </div>
+          <span className="nf-profile-launch-name">{launching.profile.name}</span>
+        </div>
+      ) : null}
 
       {editor.kind !== 'closed' ? (
         <form className="nf-profile-editor" onSubmit={handleSubmitEditor}>
@@ -292,8 +340,8 @@ export function ProfilePicker({
           <div className="nf-profile-list">
             {profiles.map((profile, idx) => {
               const isActive = profile.id === activeProfileId;
-              const isSelected = enteringProfile?.id === profile.id;
-              const isDimmed = Boolean(enteringProfile && !isSelected);
+              const isSelected = launching?.profile.id === profile.id;
+              const isDimmed = Boolean(launching && !isSelected);
               const cardStyle = {
                 '--card-index': idx,
                 '--profile-accent': profile.color
@@ -304,16 +352,16 @@ export function ProfilePicker({
                   key={profile.id}
                   type="button"
                   style={cardStyle}
-                  disabled={Boolean(enteringProfile)}
-                  className={`nf-profile-card${isActive && !manageMode ? ' is-current' : ''}${isSelected ? ' is-selected' : ''}${isDimmed ? ' is-dimmed' : ''}`}
+                  disabled={Boolean(launching)}
+                  className={`nf-profile-card${isActive && !manageMode ? ' is-current' : ''}${isSelected ? ' is-hidden-for-launch' : ''}${isDimmed ? ' is-dimmed' : ''}`}
                   onMouseEnter={() => setHoveredColor(profile.color)}
                   onMouseLeave={() => setHoveredColor(null)}
                   onFocus={() => setHoveredColor(profile.color)}
                   onPointerMove={(e) => applyCardTilt(e, 5.5)}
                   onPointerLeave={resetCardTilt}
-                  onClick={() => {
+                  onClick={(e) => {
                     if (manageMode) openEdit(profile);
-                    else triggerSelectProfile(profile);
+                    else triggerSelectProfile(profile, e);
                   }}
                 >
                   <span className="nf-profile-tile nf-tilt-card">
@@ -334,7 +382,7 @@ export function ProfilePicker({
                     ) : null}
                   </span>
                   <span className="nf-profile-name-row">
-                    {isActive && !manageMode && !enteringProfile ? (
+                    {isActive && !manageMode && !launching ? (
                       <span className="nf-profile-active-dot" aria-hidden="true" />
                     ) : null}
                     <span className="nf-profile-name">{profile.name}</span>
@@ -347,8 +395,8 @@ export function ProfilePicker({
               <button
                 type="button"
                 style={{ '--card-index': profiles.length } as CSSProperties}
-                disabled={Boolean(enteringProfile)}
-                className={`nf-profile-card is-add${enteringProfile ? ' is-dimmed' : ''}`}
+                disabled={Boolean(launching)}
+                className={`nf-profile-card is-add${launching ? ' is-dimmed' : ''}`}
                 onClick={openAdd}
               >
                 <span className="nf-profile-tile is-add-tile">
@@ -365,7 +413,7 @@ export function ProfilePicker({
             <button
               type="button"
               className={`nf-profile-manage-btn${manageMode ? ' is-done' : ''}`}
-              disabled={Boolean(enteringProfile)}
+              disabled={Boolean(launching)}
               onClick={() => setManageMode((prev) => !prev)}
             >
               {manageMode ? 'Done' : 'Manage Profiles'}
