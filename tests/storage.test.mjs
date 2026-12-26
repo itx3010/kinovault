@@ -5,16 +5,26 @@ import {
   clearRecentLiveChannels,
   clearRecentSearches,
   clearWatchHistory,
+  createProfile,
+  deleteProfile,
+  downloadItemKey,
+  loadActiveProfileId,
+  loadDownloads,
   loadPreferredServer,
+  loadProfiles,
   loadRecentLiveChannels,
   loadRecentSearches,
   loadSavedServerForTitle,
   loadWatchlist,
   recordRecentLiveChannel,
+  removeDownloadItem,
   removeRecentSearch,
+  saveActiveProfileId,
   savePreferredServer,
   saveServerForTitle,
-  saveWatchlist
+  saveWatchlist,
+  updateProfile,
+  upsertDownloadItem
 } from '../src/storage.ts';
 
 function createMemoryStorage(initial = {}) {
@@ -185,5 +195,60 @@ describe('Recent live TV channels storage', () => {
 
     clearRecentLiveChannels(storage);
     assert.deepEqual(loadRecentLiveChannels(storage), []);
+  });
+});
+
+describe('Netflix-style profiles and per-profile data isolation', () => {
+  it('creates, updates, switches, isolates My List and Downloads per profile, and deletes profiles', () => {
+    const storage = createMemoryStorage();
+    const defaults = loadProfiles(storage);
+    assert.equal(defaults.length, 2);
+    assert.equal(loadActiveProfileId(storage), 'main');
+
+    saveWatchlist([SAMPLE_MOVIE], storage);
+    const created = createProfile({ name: 'Alex', avatarId: 'crown', color: '#7c3aed', isKids: false }, storage);
+    assert.equal(created.length, 3);
+    const alex = created.find((p) => p.name === 'Alex');
+    assert.ok(alex);
+
+    saveActiveProfileId(alex.id, storage);
+    assert.deepEqual(loadWatchlist(storage), []);
+    saveWatchlist([SAMPLE_TV], storage);
+    assert.deepEqual(loadWatchlist(storage).map((m) => m.id), ['1396']);
+
+    const dlKey = downloadItemKey(SAMPLE_TV, 1, 2);
+    assert.equal(dlKey, 'tmdb:tv:1396:s1e2');
+    upsertDownloadItem(
+      {
+        key: dlKey,
+        movie: SAMPLE_TV,
+        season: 1,
+        episode: 2,
+        episodeName: 'Cat in the Bag',
+        status: 'saved',
+        progress: 0,
+        sizeBytes: 0,
+        hasLocalBlob: false,
+        createdAt: 1,
+        updatedAt: 1
+      },
+      storage
+    );
+    assert.equal(loadDownloads(storage).length, 1);
+
+    saveActiveProfileId('main', storage);
+    assert.deepEqual(loadWatchlist(storage).map((m) => m.id), ['278']);
+    assert.equal(loadDownloads(storage).length, 0);
+
+    saveActiveProfileId(alex.id, storage);
+    removeDownloadItem(dlKey, storage);
+    assert.equal(loadDownloads(storage).length, 0);
+
+    const renamed = updateProfile(alex.id, { name: 'Jordan' }, storage);
+    assert.ok(renamed.some((p) => p.id === alex.id && p.name === 'Jordan'));
+
+    const remaining = deleteProfile(alex.id, storage);
+    assert.equal(remaining.length, 2);
+    assert.equal(loadActiveProfileId(storage), 'main');
   });
 });

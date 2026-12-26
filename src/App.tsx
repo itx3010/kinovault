@@ -5,9 +5,11 @@ import {
   ArrowUp,
   Bookmark,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   History,
   Info,
   KeyRound,
@@ -19,6 +21,7 @@ import {
   Shuffle,
   SlidersHorizontal,
   Star,
+  Users,
   WifiOff,
   X
 } from 'lucide-react';
@@ -32,17 +35,27 @@ import {
 import { registerAndroidBackHandler } from './capacitor';
 import { CatalogRow } from './components/CatalogRow';
 import { ContinueWatchingRow } from './components/ContinueWatchingRow';
+import { DownloadsView } from './components/DownloadsView';
 import { LiveTvView } from './components/LiveTvView';
 import { MovieCard } from './components/MovieCard';
+import { ProfileAvatar } from './components/ProfileAvatar';
+import { ProfilePicker } from './components/ProfilePicker';
 import { Top10Row } from './components/Top10Row';
 import { WebIntroSplash } from './components/WebIntroSplash';
+import { deleteDownloadBlob, downloadUrlToBlob, putDownloadBlob } from './downloadsDb';
 import { isWebsiteRuntime } from './runtime';
 import {
   addRecentSearch,
   clearRecentLiveChannels,
   clearRecentSearches,
+  createProfile,
+  deleteProfile,
+  downloadItemKey,
+  loadActiveProfileId,
+  loadDownloads,
   loadFavoriteLiveChannels,
   loadLiveProxyUrl,
+  loadProfiles,
   loadProgressMap,
   loadRecentLiveChannels,
   loadRecentSearches,
@@ -50,20 +63,26 @@ import {
   movieKey,
   recordRecentLiveChannel,
   recordWatchOpen,
+  removeDownloadItem,
   removeProgressEntry,
   removeRecentSearch,
+  saveActiveProfileId,
   saveFavoriteLiveChannels,
   saveProgressEntry,
-  saveWatchlist
+  saveWatchlist,
+  updateProfile,
+  upsertDownloadItem
 } from './storage';
 import type {
   BrowseSort,
   CatalogTab,
+  DownloadItem,
   LiveChannel,
   MediaType,
   MovieListResponse,
   MovieSummary,
   ProviderStatus,
+  UserProfile,
   WatchProgress
 } from './types';
 
@@ -131,7 +150,8 @@ const NAV_ITEMS: { id: CatalogTab; label: string }[] = [
   { id: 'movies', label: 'Movies' },
   { id: 'live', label: 'Live TV' },
   { id: 'new', label: 'New & Popular' },
-  { id: 'mylist', label: 'My List' }
+  { id: 'mylist', label: 'My List' },
+  { id: 'downloads', label: 'Downloads' }
 ];
 
 interface ToastState {
@@ -261,7 +281,21 @@ export function App() {
   const [gridLoadingMore, setGridLoadingMore] = useState(false);
   const [gridError, setGridError] = useState<string | null>(null);
 
+  const [profiles, setProfiles] = useState<UserProfile[]>(() => loadProfiles());
+  const [activeProfileId, setActiveProfileId] = useState<string>(() => loadActiveProfileId());
+  const [profileGateOpen, setProfileGateOpen] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('kinovault:profile_picked') !== '1';
+    } catch {
+      return false;
+    }
+  });
+  const [profileGateManage, setProfileGateManage] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
   const [watchlist, setWatchlist] = useState<MovieSummary[]>(() => loadWatchlist());
+  const [downloads, setDownloads] = useState<DownloadItem[]>(() => loadDownloads());
   const [favoriteLiveIds, setFavoriteLiveIds] = useState<string[]>(() => loadFavoriteLiveChannels());
   const [recentLiveChannels, setRecentLiveChannels] = useState<LiveChannel[]>(() => loadRecentLiveChannels());
   const [liveProxyUrl, setLiveProxyUrl] = useState<string>(() => loadLiveProxyUrl());
@@ -597,6 +631,275 @@ export function App() {
     return () => controller.abort();
   }, [isSearching, isBrowseFiltered, loadGrid, reloadTick]);
 
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) || profiles[0],
+    [profiles, activeProfileId]
+  );
+
+  const reloadProfileData = useCallback(() => {
+    setWatchlist(loadWatchlist());
+    setProgressMap(loadProgressMap());
+    setRecentSearches(loadRecentSearches());
+    setFavoriteLiveIds(loadFavoriteLiveChannels());
+    setRecentLiveChannels(loadRecentLiveChannels());
+    setDownloads(loadDownloads());
+  }, []);
+
+  const handleSelectProfile = useCallback(
+    (profile: UserProfile) => {
+      saveActiveProfileId(profile.id);
+      setActiveProfileId(profile.id);
+      setProfileGateOpen(false);
+      setProfileGateManage(false);
+      setProfileMenuOpen(false);
+      try {
+        sessionStorage.setItem('kinovault:profile_picked', '1');
+      } catch {
+        undefined;
+      }
+      reloadProfileData();
+      showToast(`Watching as ${profile.name}`);
+    },
+    [reloadProfileData, showToast]
+  );
+
+  const handleCreateProfile = useCallback(
+    (input: { name: string; avatarId: string; color: string; isKids: boolean }) => {
+      const next = createProfile(input);
+      setProfiles(next);
+      showToast(`Created profile "${input.name}"`);
+    },
+    [showToast]
+  );
+
+  const handleUpdateProfile = useCallback(
+    (id: string, patch: { name: string; avatarId: string; color: string; isKids: boolean }) => {
+      const next = updateProfile(id, patch);
+      setProfiles(next);
+      showToast(`Updated profile "${patch.name}"`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteProfile = useCallback(
+    (id: string) => {
+      const next = deleteProfile(id);
+      setProfiles(next);
+      const nextActive = loadActiveProfileId();
+      setActiveProfileId(nextActive);
+      reloadProfileData();
+      showToast('Profile deleted');
+    },
+    [reloadProfileData, showToast]
+  );
+
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    return () => window.removeEventListener('mousedown', onPointerDown);
+  }, [profileMenuOpen]);
+
+  const downloadKeys = useMemo(() => new Set(downloads.map((d) => d.key)), [downloads]);
+
+  const handleDownloadUrl = useCallback(
+    async ({
+      title,
+      url,
+      existingItem
+    }: {
+      title: string;
+      url: string;
+      existingItem?: DownloadItem;
+    }) => {
+      const now = Date.now();
+      const baseMovie: MovieSummary = existingItem?.movie || {
+        id: `dl-${now.toString(36)}`,
+        source: 'tmdb',
+        mediaType: 'movie',
+        playable: true,
+        playbackType: 'external',
+        title,
+        year: null,
+        director: '',
+        genres: ['Downloaded'],
+        summary: 'Saved for offline playback in 101.',
+        posterUrl: null,
+        rating: null,
+        runtimeMinutes: null
+      };
+      const key = existingItem?.key || downloadItemKey(baseMovie);
+      const pending: DownloadItem = {
+        key,
+        movie: baseMovie,
+        season: existingItem?.season,
+        episode: existingItem?.episode,
+        episodeName: existingItem?.episodeName,
+        status: 'downloading',
+        progress: 4,
+        sizeBytes: 0,
+        sourceUrl: url,
+        hasLocalBlob: false,
+        createdAt: existingItem?.createdAt || now,
+        updatedAt: now
+      };
+      setDownloads(upsertDownloadItem(pending));
+
+      try {
+        const result = await downloadUrlToBlob(url, (percent, loaded) => {
+          setDownloads((prev) =>
+            prev.map((item) =>
+              item.key === key ? { ...item, status: 'downloading', progress: percent, sizeBytes: loaded } : item
+            )
+          );
+        });
+        await putDownloadBlob(key, result.blob);
+        const ready: DownloadItem = {
+          ...pending,
+          status: 'ready',
+          progress: 100,
+          sizeBytes: result.sizeBytes,
+          mimeType: result.mimeType,
+          hasLocalBlob: true,
+          updatedAt: Date.now(),
+          errorMessage: null
+        };
+        setDownloads(upsertDownloadItem(ready));
+        showToast(`Downloaded "${baseMovie.title}" for offline playback`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Download failed';
+        const failed: DownloadItem = {
+          ...pending,
+          status: 'error',
+          progress: 0,
+          hasLocalBlob: false,
+          updatedAt: Date.now(),
+          errorMessage: msg
+        };
+        setDownloads(upsertDownloadItem(failed));
+        throw err;
+      }
+    },
+    [showToast]
+  );
+
+  const handleImportLocalFile = useCallback(
+    async (file: File, existingItem?: DownloadItem) => {
+      const now = Date.now();
+      const cleanName = file.name.replace(/\.[^.]+$/, '') || 'Offline Video';
+      const baseMovie: MovieSummary = existingItem?.movie || {
+        id: `local-${now.toString(36)}`,
+        source: 'tmdb',
+        mediaType: 'movie',
+        playable: true,
+        playbackType: 'external',
+        title: cleanName,
+        year: null,
+        director: '',
+        genres: ['Offline'],
+        summary: 'Imported local video stored offline in 101.',
+        posterUrl: null,
+        rating: null,
+        runtimeMinutes: null
+      };
+      const key = existingItem?.key || downloadItemKey(baseMovie);
+      await putDownloadBlob(key, file);
+      const ready: DownloadItem = {
+        key,
+        movie: baseMovie,
+        season: existingItem?.season,
+        episode: existingItem?.episode,
+        episodeName: existingItem?.episodeName,
+        status: 'ready',
+        progress: 100,
+        sizeBytes: file.size,
+        mimeType: file.type || 'video/mp4',
+        sourceUrl: null,
+        hasLocalBlob: true,
+        createdAt: existingItem?.createdAt || now,
+        updatedAt: Date.now(),
+        errorMessage: null
+      };
+      setDownloads(upsertDownloadItem(ready));
+      showToast(`"${baseMovie.title}" ready for offline playback`, 'Open Downloads', () => {
+        setTab('downloads');
+        setSearchInput('');
+        setDebouncedQuery('');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    },
+    [showToast]
+  );
+
+  const handleQueueDownload = useCallback(
+    (input: {
+      movie: MovieSummary;
+      season?: number;
+      episode?: number;
+      episodeName?: string | null;
+      streamUrl?: string | null;
+    }) => {
+      const key = downloadItemKey(input.movie, input.season, input.episode);
+      const now = Date.now();
+      const item: DownloadItem = {
+        key,
+        movie: input.movie,
+        season: input.season,
+        episode: input.episode,
+        episodeName: input.episodeName || null,
+        status: 'saved',
+        progress: 0,
+        sizeBytes: 0,
+        sourceUrl: input.streamUrl || null,
+        hasLocalBlob: false,
+        createdAt: now,
+        updatedAt: now
+      };
+
+      const openDownloads = () => {
+        setSelectedMovie(null);
+        setModalFocusDetails(false);
+        setTab('downloads');
+        setSearchInput('');
+        setDebouncedQuery('');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+
+      if (input.streamUrl && /^https?:\/\//i.test(input.streamUrl)) {
+        void handleDownloadUrl({
+          title: input.movie.title,
+          url: input.streamUrl,
+          existingItem: item
+        }).catch(() => {
+          setDownloads(upsertDownloadItem(item));
+          showToast(`Saved "${input.movie.title}" to Downloads`, 'View', openDownloads);
+        });
+        return;
+      }
+
+      setDownloads(upsertDownloadItem(item));
+      const label =
+        input.movie.mediaType === 'tv' && input.season && input.episode
+          ? `${input.movie.title} S${input.season}:E${input.episode}`
+          : input.movie.title;
+      showToast(`Added "${label}" to Downloads`, 'View', openDownloads);
+    },
+    [handleDownloadUrl, showToast]
+  );
+
+  const handleRemoveDownload = useCallback(
+    async (key: string) => {
+      await deleteDownloadBlob(key);
+      setDownloads(removeDownloadItem(key));
+      showToast('Removed from Downloads');
+    },
+    [showToast]
+  );
+
   const savedKeys = useMemo(() => new Set(watchlist.map(movieKey)), [watchlist]);
   const favoriteLiveSet = useMemo(() => new Set(favoriteLiveIds), [favoriteLiveIds]);
 
@@ -755,10 +1058,12 @@ export function App() {
     !isBrowseFiltered &&
     tab !== 'mylist' &&
     tab !== 'live' &&
+    tab !== 'downloads' &&
     !rowsLoading &&
     !rowsError &&
     Boolean(heroMovie);
-  const solidHeader = scrolled || isSearching || isBrowseFiltered || tab === 'mylist' || tab === 'live' || !showHero;
+  const solidHeader =
+    scrolled || isSearching || isBrowseFiltered || tab === 'mylist' || tab === 'live' || tab === 'downloads' || !showHero;
 
   useEffect(() => {
     if (!showHero || heroCandidates.length <= 1 || heroPaused || selectedMovie || settingsOpen) return;
@@ -1013,6 +1318,23 @@ export function App() {
     <div className={`nf-app${introDone ? ' is-ready' : ' is-intro-active'}`}>
       <WebIntroSplash onComplete={() => setIntroDone(true)} />
 
+      {introDone && profileGateOpen ? (
+        <ProfilePicker
+          profiles={profiles}
+          activeProfileId={activeProfileId}
+          initialManage={profileGateManage}
+          canClose={profileGateManage}
+          onSelectProfile={handleSelectProfile}
+          onCreateProfile={handleCreateProfile}
+          onUpdateProfile={handleUpdateProfile}
+          onDeleteProfile={handleDeleteProfile}
+          onClose={() => {
+            setProfileGateOpen(false);
+            setProfileGateManage(false);
+          }}
+        />
+      ) : null}
+
       <header ref={headerRef} className={`nf-header${solidHeader ? ' solid' : ''}`}>
         <div className="nf-header-left">
           <button
@@ -1177,6 +1499,76 @@ export function App() {
           >
             <SlidersHorizontal size={18} />
           </button>
+
+          {activeProfile ? (
+            <div ref={profileMenuRef} className="nf-profile-menu-wrap">
+              <button
+                type="button"
+                className="nf-profile-trigger"
+                aria-label={`Active profile: ${activeProfile.name}`}
+                aria-expanded={profileMenuOpen}
+                title={`Profile: ${activeProfile.name}`}
+                onClick={() => setProfileMenuOpen((prev) => !prev)}
+              >
+                <ProfileAvatar
+                  avatarId={activeProfile.avatarId}
+                  color={activeProfile.color}
+                  size="sm"
+                  isKids={Boolean(activeProfile.isKids)}
+                />
+                {activeProfile.isKids ? <span className="nf-header-kids-pill">KIDS</span> : null}
+                <ChevronDown size={14} className={profileMenuOpen ? 'is-open' : undefined} />
+              </button>
+
+              {profileMenuOpen ? (
+                <div className="nf-profile-dropdown" role="menu" aria-label="Switch profile">
+                  <div className="nf-profile-dropdown-list">
+                    {profiles.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="menuitem"
+                        className={`nf-profile-dropdown-item${p.id === activeProfile.id ? ' active' : ''}`}
+                        onClick={() => handleSelectProfile(p)}
+                      >
+                        <ProfileAvatar avatarId={p.avatarId} color={p.color} size="xs" />
+                        <span className="nf-profile-dropdown-name">{p.name}</span>
+                        {p.isKids ? <span className="nf-profile-mini-kids">KIDS</span> : null}
+                        {p.id === activeProfile.id ? <Check size={13} className="nf-profile-check" /> : null}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="nf-profile-dropdown-sep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="nf-profile-dropdown-action"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      handleTabChange('downloads');
+                    }}
+                  >
+                    <Download size={14} />
+                    <span>Downloads</span>
+                    {downloads.length > 0 ? <span className="nf-profile-count tabular">{downloads.length}</span> : null}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="nf-profile-dropdown-action"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setProfileGateManage(true);
+                      setProfileGateOpen(true);
+                    }}
+                  >
+                    <Users size={14} />
+                    <span>Manage Profiles</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="nf-scroll-progress" aria-hidden="true" />
       </header>
@@ -1271,6 +1663,16 @@ export function App() {
               </>
             )}
           </section>
+        ) : tab === 'downloads' ? (
+          <DownloadsView
+            downloads={downloads}
+            profileName={activeProfile?.name || 'Main'}
+            onBrowseHome={() => handleTabChange('home')}
+            onOpenStream={(movie) => openMovieModal(movie, false)}
+            onDownloadUrl={handleDownloadUrl}
+            onImportLocalFile={handleImportLocalFile}
+            onRemoveDownload={handleRemoveDownload}
+          />
         ) : tab === 'live' ? (
           <LiveTvView
             favoriteIds={favoriteLiveSet}
@@ -1791,6 +2193,8 @@ export function App() {
             saved={savedKeys.has(movieKey(selectedMovie))}
             savedProgress={progressMap[movieKey(selectedMovie)]}
             focusDetails={modalFocusDetails}
+            downloadKeys={downloadKeys}
+            onQueueDownload={handleQueueDownload}
             onClose={() => {
               setSelectedMovie(null);
               setModalFocusDetails(false);

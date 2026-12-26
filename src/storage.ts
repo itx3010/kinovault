@@ -1,4 +1,4 @@
-import type { LiveChannel, MediaType, MovieSummary, Top10Range, WatchProgress } from './types';
+import type { DownloadItem, LiveChannel, MediaType, MovieSummary, Top10Range, UserProfile, WatchProgress } from './types';
 
 const THEME_KEY = 'kinovault:theme';
 const WATCHLIST_KEY = 'kinovault:watchlist';
@@ -12,9 +12,43 @@ const TOP10_PREV_KEY = 'kinovault:top10_prev';
 const RECENT_SEARCHES_KEY = 'kinovault:recent_searches';
 const TITLE_SERVERS_KEY = 'kinovault:title_servers';
 const PREFERRED_SERVER_KEY = 'kinovault:preferred_server';
+const PROFILES_KEY = 'kinovault:profiles';
+const ACTIVE_PROFILE_KEY = 'kinovault:active_profile';
+const DOWNLOADS_KEY = 'kinovault:downloads';
 
+const MAX_PROFILES = 5;
+const MAX_DOWNLOADS = 60;
 const MAX_RECENT_SEARCHES = 8;
 const MAX_TITLE_SERVERS = 100;
+
+export const PROFILE_AVATAR_IDS = ['smile', 'cinema', 'star', 'bolt', 'cat', 'ghost', 'crown', 'mask'] as const;
+export const PROFILE_COLORS = [
+  '#e50914',
+  '#2563eb',
+  '#16a34a',
+  '#d97706',
+  '#7c3aed',
+  '#0d9488',
+  '#e11d48',
+  '#475569'
+] as const;
+
+const DEFAULT_PROFILES: UserProfile[] = [
+  { id: 'main', name: 'Main', avatarId: 'smile', color: '#e50914', isKids: false, createdAt: 1 },
+  { id: 'kids', name: 'Kids', avatarId: 'star', color: '#2563eb', isKids: true, createdAt: 2 }
+];
+
+function scopedKey(baseKey: string, storage: StorageLike | null): string {
+  if (!storage) return baseKey;
+  try {
+    const activeId = (storage.getItem(ACTIVE_PROFILE_KEY) || '').trim();
+    if (!activeId || activeId === 'main') return baseKey;
+    const suffix = baseKey.replace(/^kinovault:/, '');
+    return `kinovault:p:${activeId}:${suffix}`;
+  } catch {
+    return baseKey;
+  }
+}
 
 export type RankChange =
   | { kind: 'up'; delta: number }
@@ -228,9 +262,11 @@ function parseMovieArray(raw: string | null): MovieSummary[] {
 
 export function loadWatchlist(storage: StorageLike | null = defaultStorage()): MovieSummary[] {
   if (!storage) return [];
+  const myListKey = scopedKey(MY_LIST_KEY, storage);
+  const watchKey = scopedKey(WATCHLIST_KEY, storage);
   try {
-    const primaryRaw = storage.getItem(MY_LIST_KEY);
-    const legacyRaw = storage.getItem(WATCHLIST_KEY);
+    const primaryRaw = storage.getItem(myListKey);
+    const legacyRaw = myListKey === MY_LIST_KEY ? storage.getItem(watchKey) : null;
     const primary = parseMovieArray(primaryRaw);
     const legacy = parseMovieArray(legacyRaw);
 
@@ -239,7 +275,7 @@ export function loadWatchlist(storage: StorageLike | null = defaultStorage()): M
     }
     if (primaryRaw === null && legacyRaw !== null) {
       try {
-        storage.setItem(MY_LIST_KEY, JSON.stringify(legacy));
+        storage.setItem(myListKey, JSON.stringify(legacy));
       } catch {
         return legacy;
       }
@@ -265,18 +301,22 @@ export function saveWatchlist(
   storage: StorageLike | null = defaultStorage()
 ): void {
   if (!storage) return;
+  const myListKey = scopedKey(MY_LIST_KEY, storage);
   try {
     const payload = JSON.stringify(items);
-    storage.setItem(MY_LIST_KEY, payload);
-    storage.setItem(WATCHLIST_KEY, payload);
+    storage.setItem(myListKey, payload);
+    if (myListKey === MY_LIST_KEY) {
+      storage.setItem(WATCHLIST_KEY, payload);
+    }
   } catch {
     return;
   }
 }
 
-export function loadProgressMap(): Record<string, WatchProgress> {
+export function loadProgressMap(storage: StorageLike | null = defaultStorage()): Record<string, WatchProgress> {
+  if (!storage) return {};
   try {
-    const raw = localStorage.getItem(PROGRESS_KEY);
+    const raw = storage.getItem(scopedKey(PROGRESS_KEY, storage));
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -297,7 +337,8 @@ export function saveProgressEntry(
   currentTime: number,
   duration: number
 ): Record<string, WatchProgress> {
-  const map = loadProgressMap();
+  const storage = defaultStorage();
+  const map = loadProgressMap(storage);
   const key = movieKey(movie);
   if (duration > 30 && currentTime / duration > 0.95) {
     delete map[key];
@@ -314,7 +355,7 @@ export function saveProgressEntry(
     .slice(0, 12);
   const trimmed = Object.fromEntries(sortedEntries);
   try {
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify(trimmed));
+    storage?.setItem(scopedKey(PROGRESS_KEY, storage), JSON.stringify(trimmed));
   } catch {
     return trimmed;
   }
@@ -325,7 +366,8 @@ export function recordWatchOpen(
   movie: MovieSummary,
   options?: { season?: number; episode?: number }
 ): Record<string, WatchProgress> {
-  const map = loadProgressMap();
+  const storage = defaultStorage();
+  const map = loadProgressMap(storage);
   const key = movieKey(movie);
   const existing = map[key];
   const fallbackDuration = movie.runtimeMinutes && movie.runtimeMinutes > 0 ? movie.runtimeMinutes * 60 : 0;
@@ -348,7 +390,7 @@ export function recordWatchOpen(
     .slice(0, 12);
   const trimmed = Object.fromEntries(sortedEntries);
   try {
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify(trimmed));
+    storage?.setItem(scopedKey(PROGRESS_KEY, storage), JSON.stringify(trimmed));
   } catch {
     return trimmed;
   }
@@ -356,10 +398,11 @@ export function recordWatchOpen(
 }
 
 export function removeProgressEntry(key: string): Record<string, WatchProgress> {
-  const map = loadProgressMap();
+  const storage = defaultStorage();
+  const map = loadProgressMap(storage);
   delete map[key];
   try {
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
+    storage?.setItem(scopedKey(PROGRESS_KEY, storage), JSON.stringify(map));
   } catch {
     return map;
   }
@@ -369,7 +412,7 @@ export function removeProgressEntry(key: string): Record<string, WatchProgress> 
 export function clearWatchHistory(storage: StorageLike | null = defaultStorage()): Record<string, WatchProgress> {
   if (storage) {
     try {
-      storage.removeItem(PROGRESS_KEY);
+      storage.removeItem(scopedKey(PROGRESS_KEY, storage));
     } catch {
       return {};
     }
@@ -380,7 +423,7 @@ export function clearWatchHistory(storage: StorageLike | null = defaultStorage()
 export function loadRecentSearches(storage: StorageLike | null = defaultStorage()): string[] {
   if (!storage) return [];
   try {
-    const raw = storage.getItem(RECENT_SEARCHES_KEY);
+    const raw = storage.getItem(scopedKey(RECENT_SEARCHES_KEY, storage));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -404,7 +447,7 @@ export function addRecentSearch(
   const next = [clean, ...current.filter((item) => item.toLowerCase() !== lower)].slice(0, MAX_RECENT_SEARCHES);
   if (storage) {
     try {
-      storage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      storage.setItem(scopedKey(RECENT_SEARCHES_KEY, storage), JSON.stringify(next));
     } catch {
       return next;
     }
@@ -420,7 +463,7 @@ export function removeRecentSearch(
   const next = loadRecentSearches(storage).filter((item) => item.toLowerCase() !== lower);
   if (storage) {
     try {
-      storage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      storage.setItem(scopedKey(RECENT_SEARCHES_KEY, storage), JSON.stringify(next));
     } catch {
       return next;
     }
@@ -431,7 +474,7 @@ export function removeRecentSearch(
 export function clearRecentSearches(storage: StorageLike | null = defaultStorage()): string[] {
   if (storage) {
     try {
-      storage.removeItem(RECENT_SEARCHES_KEY);
+      storage.removeItem(scopedKey(RECENT_SEARCHES_KEY, storage));
     } catch {
       return [];
     }
@@ -723,7 +766,7 @@ export function buildLiveProxiedUrl(streamUrl: string, customProxyUrl: string, i
 export function loadFavoriteLiveChannels(storage: StorageLike | null = defaultStorage()): string[] {
   if (!storage) return [];
   try {
-    const raw = storage.getItem(LIVE_FAVORITES_KEY);
+    const raw = storage.getItem(scopedKey(LIVE_FAVORITES_KEY, storage));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -746,7 +789,7 @@ export function saveFavoriteLiveChannels(
   if (!storage) return;
   try {
     const clean = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0)));
-    storage.setItem(LIVE_FAVORITES_KEY, JSON.stringify(clean));
+    storage.setItem(scopedKey(LIVE_FAVORITES_KEY, storage), JSON.stringify(clean));
   } catch {
     return;
   }
@@ -755,7 +798,7 @@ export function saveFavoriteLiveChannels(
 export function loadRecentLiveChannels(storage: StorageLike | null = defaultStorage()): LiveChannel[] {
   if (!storage) return [];
   try {
-    const raw = storage.getItem(LIVE_RECENT_KEY);
+    const raw = storage.getItem(scopedKey(LIVE_RECENT_KEY, storage));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -789,7 +832,7 @@ export function saveRecentLiveChannels(
       clean.push(ch);
       if (clean.length >= MAX_RECENT_LIVE_CHANNELS) break;
     }
-    storage.setItem(LIVE_RECENT_KEY, JSON.stringify(clean));
+    storage.setItem(scopedKey(LIVE_RECENT_KEY, storage), JSON.stringify(clean));
   } catch {
     return;
   }
@@ -808,9 +851,213 @@ export function recordRecentLiveChannel(
 export function clearRecentLiveChannels(storage: StorageLike | null = defaultStorage()): void {
   if (!storage) return;
   try {
-    storage.removeItem(LIVE_RECENT_KEY);
+    storage.removeItem(scopedKey(LIVE_RECENT_KEY, storage));
   } catch {
     return;
   }
+}
+
+export function loadProfiles(storage: StorageLike | null = defaultStorage()): UserProfile[] {
+  if (!storage) return DEFAULT_PROFILES.map((p) => ({ ...p }));
+  try {
+    const raw = storage.getItem(PROFILES_KEY);
+    if (!raw) return DEFAULT_PROFILES.map((p) => ({ ...p }));
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_PROFILES.map((p) => ({ ...p }));
+    const valid = parsed
+      .filter(
+        (item): item is UserProfile =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof item.id === 'string' &&
+          item.id.trim().length > 0 &&
+          typeof item.name === 'string' &&
+          item.name.trim().length > 0
+      )
+      .slice(0, MAX_PROFILES)
+      .map((item) => ({
+        id: item.id.trim(),
+        name: item.name.trim().slice(0, 24),
+        avatarId: typeof item.avatarId === 'string' && item.avatarId ? item.avatarId : 'smile',
+        color: typeof item.color === 'string' && item.color ? item.color : '#e50914',
+        isKids: Boolean(item.isKids),
+        createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now()
+      }));
+    return valid.length > 0 ? valid : DEFAULT_PROFILES.map((p) => ({ ...p }));
+  } catch {
+    return DEFAULT_PROFILES.map((p) => ({ ...p }));
+  }
+}
+
+export function saveProfiles(
+  profiles: UserProfile[],
+  storage: StorageLike | null = defaultStorage()
+): UserProfile[] {
+  const clean = profiles.slice(0, MAX_PROFILES);
+  if (storage) {
+    try {
+      storage.setItem(PROFILES_KEY, JSON.stringify(clean));
+    } catch {
+      return clean;
+    }
+  }
+  return clean;
+}
+
+export function loadActiveProfileId(storage: StorageLike | null = defaultStorage()): string {
+  const profiles = loadProfiles(storage);
+  if (!storage) return profiles[0].id;
+  try {
+    const saved = (storage.getItem(ACTIVE_PROFILE_KEY) || '').trim();
+    if (saved && profiles.some((p) => p.id === saved)) return saved;
+  } catch {
+    return profiles[0].id;
+  }
+  return profiles[0].id;
+}
+
+export function saveActiveProfileId(
+  profileId: string,
+  storage: StorageLike | null = defaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(ACTIVE_PROFILE_KEY, profileId.trim() || 'main');
+  } catch {
+    return;
+  }
+}
+
+export function createProfile(
+  input: { name: string; avatarId: string; color: string; isKids?: boolean },
+  storage: StorageLike | null = defaultStorage()
+): UserProfile[] {
+  const existing = loadProfiles(storage);
+  if (existing.length >= MAX_PROFILES) return existing;
+  const cleanName = input.name.trim().slice(0, 24);
+  if (!cleanName) return existing;
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 16) || 'user';
+  const id = `p-${slug}-${Date.now().toString(36).slice(-4)}`;
+  const next: UserProfile[] = [
+    ...existing,
+    {
+      id,
+      name: cleanName,
+      avatarId: input.avatarId || 'smile',
+      color: input.color || '#e50914',
+      isKids: Boolean(input.isKids),
+      createdAt: Date.now()
+    }
+  ];
+  return saveProfiles(next, storage);
+}
+
+export function updateProfile(
+  id: string,
+  patch: { name?: string; avatarId?: string; color?: string; isKids?: boolean },
+  storage: StorageLike | null = defaultStorage()
+): UserProfile[] {
+  const existing = loadProfiles(storage);
+  const next = existing.map((p) => {
+    if (p.id !== id) return p;
+    const cleanName = typeof patch.name === 'string' && patch.name.trim() ? patch.name.trim().slice(0, 24) : p.name;
+    return {
+      ...p,
+      name: cleanName,
+      avatarId: patch.avatarId || p.avatarId,
+      color: patch.color || p.color,
+      isKids: typeof patch.isKids === 'boolean' ? patch.isKids : p.isKids
+    };
+  });
+  return saveProfiles(next, storage);
+}
+
+export function deleteProfile(
+  id: string,
+  storage: StorageLike | null = defaultStorage()
+): UserProfile[] {
+  const existing = loadProfiles(storage);
+  if (existing.length <= 1) return existing;
+  const next = existing.filter((p) => p.id !== id);
+  if (storage && id !== 'main') {
+    const suffixes = ['my_list', 'progress', 'recent_searches', 'live_favorites', 'live_recent', 'downloads'];
+    for (const suffix of suffixes) {
+      try {
+        storage.removeItem(`kinovault:p:${id}:${suffix}`);
+      } catch {
+        continue;
+      }
+    }
+  }
+  saveProfiles(next, storage);
+  if (loadActiveProfileId(storage) === id && next[0]) {
+    saveActiveProfileId(next[0].id, storage);
+  }
+  return next;
+}
+
+export function downloadItemKey(movie: MovieSummary, season?: number, episode?: number): string {
+  const base = movieKey(movie);
+  if (movie.mediaType === 'tv' && season && episode) {
+    return `${base}:s${season}e${episode}`;
+  }
+  return base;
+}
+
+export function loadDownloads(storage: StorageLike | null = defaultStorage()): DownloadItem[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(scopedKey(DOWNLOADS_KEY, storage));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is DownloadItem =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof item.key === 'string' &&
+          Boolean(item.movie) &&
+          typeof item.movie.title === 'string'
+      )
+      .map((item) => ({
+        ...item,
+        status: item.status === 'downloading' ? (item.hasLocalBlob ? 'ready' : 'saved') : item.status
+      }))
+      .slice(0, MAX_DOWNLOADS);
+  } catch {
+    return [];
+  }
+}
+
+export function saveDownloads(
+  items: DownloadItem[],
+  storage: StorageLike | null = defaultStorage()
+): DownloadItem[] {
+  const clean = items.slice(0, MAX_DOWNLOADS);
+  if (storage) {
+    try {
+      storage.setItem(scopedKey(DOWNLOADS_KEY, storage), JSON.stringify(clean));
+    } catch {
+      return clean;
+    }
+  }
+  return clean;
+}
+
+export function upsertDownloadItem(
+  item: DownloadItem,
+  storage: StorageLike | null = defaultStorage()
+): DownloadItem[] {
+  const existing = loadDownloads(storage).filter((entry) => entry.key !== item.key);
+  return saveDownloads([item, ...existing], storage);
+}
+
+export function removeDownloadItem(
+  key: string,
+  storage: StorageLike | null = defaultStorage()
+): DownloadItem[] {
+  const next = loadDownloads(storage).filter((entry) => entry.key !== key);
+  return saveDownloads(next, storage);
 }
 

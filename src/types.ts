@@ -3,7 +3,35 @@ export type MediaType = 'movie' | 'tv';
 export type Top10Range = 'day' | 'week';
 export type BrowseSort = 'popular' | 'newest' | 'top_rated';
 export type PlaybackType = 'embed' | 'trailer' | 'external';
-export type CatalogTab = 'home' | 'tv' | 'movies' | 'live' | 'new' | 'mylist';
+export type CatalogTab = 'home' | 'tv' | 'movies' | 'live' | 'new' | 'mylist' | 'downloads';
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  avatarId: string;
+  color: string;
+  isKids?: boolean;
+  createdAt: number;
+}
+
+export type DownloadStatus = 'saved' | 'downloading' | 'ready' | 'error';
+
+export interface DownloadItem {
+  key: string;
+  movie: MovieSummary;
+  season?: number;
+  episode?: number;
+  episodeName?: string | null;
+  status: DownloadStatus;
+  progress: number;
+  sizeBytes: number;
+  mimeType?: string;
+  sourceUrl?: string | null;
+  hasLocalBlob: boolean;
+  createdAt: number;
+  updatedAt: number;
+  errorMessage?: string | null;
+}
 
 declare global {
   const __APP_VERSION__: string;

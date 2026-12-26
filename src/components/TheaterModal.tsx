@@ -2,9 +2,11 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   AlertCircle,
   Bookmark,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   ExternalLink,
   Film,
   Loader2,
@@ -32,6 +34,7 @@ import { formatClock } from '../captions';
 import { NetflixIframeFrame } from './NetflixIframeFrame';
 import type { ServerOptionItem } from './NetflixIframeFrame';
 import {
+  downloadItemKey,
   loadPopupShield,
   loadPreferredServer,
   loadSavedServerForTitle,
@@ -48,6 +51,14 @@ interface TheaterModalProps {
   saved: boolean;
   savedProgress?: WatchProgress;
   focusDetails?: boolean;
+  downloadKeys?: Set<string>;
+  onQueueDownload?: (input: {
+    movie: MovieSummary;
+    season?: number;
+    episode?: number;
+    episodeName?: string | null;
+    streamUrl?: string | null;
+  }) => void;
   onClose: () => void;
   onToggleSave: (movie: MovieSummary) => void;
   onProgressUpdate: (movie: MovieSummary, currentTime: number, duration: number) => void;
@@ -78,6 +89,8 @@ export function TheaterModal({
   saved,
   savedProgress,
   focusDetails = false,
+  downloadKeys,
+  onQueueDownload,
   onClose,
   onToggleSave,
   onProgressUpdate,
@@ -776,6 +789,42 @@ export function TheaterModal({
                                 {ep.rating.toFixed(1)}
                               </span>
                             ) : null}
+                            {onQueueDownload ? (() => {
+                              const epKey = downloadItemKey(activeMovie, season, ep.episodeNumber);
+                              const epDownloaded = Boolean(downloadKeys?.has(epKey));
+                              return (
+                                <span
+                                  role="button"
+                                  tabIndex={0}
+                                  className={`episode-dl-btn${epDownloaded ? ' is-done' : ''}`}
+                                  title={epDownloaded ? 'In Downloads' : `Download S${season}:E${ep.episodeNumber}`}
+                                  aria-label={epDownloaded ? `S${season}:E${ep.episodeNumber} in Downloads` : `Download S${season}:E${ep.episodeNumber}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onQueueDownload({
+                                      movie: activeMovie,
+                                      season,
+                                      episode: ep.episodeNumber,
+                                      episodeName: ep.name
+                                    });
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      onQueueDownload({
+                                        movie: activeMovie,
+                                        season,
+                                        episode: ep.episodeNumber,
+                                        episodeName: ep.name
+                                      });
+                                    }
+                                  }}
+                                >
+                                  {epDownloaded ? <Check size={12} /> : <Download size={12} />}
+                                </span>
+                              );
+                            })() : null}
                           </div>
                         </div>
                         {ep.overview ? (
@@ -843,16 +892,51 @@ export function TheaterModal({
             <div className="theater-info">
               <div className="theater-title-row">
                 <h2 className="theater-detail-title">{activeMovie.title}</h2>
-                {isTmdb && youtubeKey ? (
-                  <button
-                    type="button"
-                    className={`detail-trailer-btn${trailerMode ? ' active' : ''}`}
-                    onClick={handleToggleTrailer}
-                  >
-                    {trailerMode ? <Play size={14} fill="currentColor" /> : <Film size={14} />}
-                    {trailerMode ? 'Back to Stream' : 'Watch Trailer'}
-                  </button>
-                ) : null}
+                <div className="theater-title-actions">
+                  {onQueueDownload ? (() => {
+                    const currentDlKey = downloadItemKey(
+                      activeMovie,
+                      mediaType === 'tv' ? season : undefined,
+                      mediaType === 'tv' ? episode : undefined
+                    );
+                    const isDownloaded = Boolean(downloadKeys?.has(currentDlKey));
+                    return (
+                      <button
+                        type="button"
+                        className={`detail-trailer-btn${isDownloaded ? ' is-downloaded' : ''}`}
+                        onClick={() =>
+                          onQueueDownload({
+                            movie: activeMovie,
+                            season: mediaType === 'tv' ? season : undefined,
+                            episode: mediaType === 'tv' ? episode : undefined,
+                            episodeName:
+                              mediaType === 'tv'
+                                ? seasonEpisodes.find((ep) => ep.episodeNumber === episode)?.name || null
+                                : null,
+                            streamUrl: activeStream?.url || null
+                          })
+                        }
+                      >
+                        {isDownloaded ? <Check size={14} /> : <Download size={14} />}
+                        {isDownloaded
+                          ? 'In Downloads'
+                          : mediaType === 'tv'
+                            ? `Download S${season}:E${episode}`
+                            : 'Download'}
+                      </button>
+                    );
+                  })() : null}
+                  {isTmdb && youtubeKey ? (
+                    <button
+                      type="button"
+                      className={`detail-trailer-btn${trailerMode ? ' active' : ''}`}
+                      onClick={handleToggleTrailer}
+                    >
+                      {trailerMode ? <Play size={14} fill="currentColor" /> : <Film size={14} />}
+                      {trailerMode ? 'Back to Stream' : 'Watch Trailer'}
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <div className="chip-row">
