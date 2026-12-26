@@ -29,14 +29,5 @@
       "tv": "https://vexembed.cyou/tv/{id}/{season}/{episode}?color=E50914"
     }
   ],
-  "backups": [
-   
-    {
-      "name": "VidCore",
-      "sandbox": true,
-      "referrer": "no-referrer",
-      "movie": "https://vidcore.org/embed/movie/{id}?theme=DC3545&autoplay={autoplay}&startAt={start}",
-      "tv": "https://vidcore.org/embed/tv/{id}/{season}/{episode}?theme=DC3545&autoplay={autoplay}&startAt={start}"
-    }
-  ]
+  "backups": []
 }
