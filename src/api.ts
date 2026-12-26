@@ -17,9 +17,15 @@ import {
   staticSaveTmdbKey,
   staticSearchTmdbCatalog
 } from './staticApi';
+import {
+  clearStaticLiveChannelsCache,
+  staticFetchLiveChannels
+} from './liveChannels';
+import type { LiveChannelQuery } from './liveChannels';
 import type {
   GenresResponse,
   ImdbResolveResult,
+  LiveChannelsResponse,
   MediaType,
   MovieDetail,
   MovieListResponse,
@@ -288,4 +294,25 @@ export async function resolveImdbId(
     throw new Error(data.error || `Lookup failed (${res.status})`);
   }
   return data as ImdbResolveResult;
+}
+
+export function clearLiveChannelsCache(): void {
+  clearStaticLiveChannelsCache();
+}
+
+export function fetchLiveChannels(
+  params: LiveChannelQuery = {},
+  signal?: AbortSignal
+): Promise<LiveChannelsResponse> {
+  if (isStaticMode) return staticFetchLiveChannels(params, signal);
+  const sp = new URLSearchParams();
+  if (params.q) sp.set('q', params.q);
+  if (params.category) sp.set('category', params.category);
+  if (params.country) sp.set('country', params.country);
+  if (params.httpsOnly) sp.set('httpsOnly', '1');
+  if (params.page) sp.set('page', String(params.page));
+  if (params.limit) sp.set('limit', String(params.limit));
+  if (params.refresh) sp.set('refresh', '1');
+  const qs = sp.toString();
+  return apiGet<LiveChannelsResponse>(`/api/live/channels${qs ? `?${qs}` : ''}`, signal, 20000, 1);
 }

@@ -3,7 +3,7 @@ export type MediaType = 'movie' | 'tv';
 export type Top10Range = 'day' | 'week';
 export type BrowseSort = 'popular' | 'newest' | 'top_rated';
 export type PlaybackType = 'embed' | 'trailer' | 'external';
-export type CatalogTab = 'home' | 'tv' | 'movies' | 'new' | 'mylist';
+export type CatalogTab = 'home' | 'tv' | 'movies' | 'live' | 'new' | 'mylist';
 
 declare global {
   const __APP_VERSION__: string;
@@ -172,4 +172,53 @@ export interface WatchProgress {
   updatedAt: number;
   season?: number;
   episode?: number;
+}
+
+export interface LiveStreamSource {
+  url: string;
+  quality: string | null;
+  title: string | null;
+  labels: string[];
+  https: boolean;
+  referrer?: string | null;
+  userAgent?: string | null;
+}
+
+export interface LiveChannel {
+  id: string;
+  name: string;
+  country: string;
+  countryName: string;
+  categories: string[];
+  logoUrl: string | null;
+  network: string | null;
+  website: string | null;
+  streams: LiveStreamSource[];
+  quality: string | null;
+  hasHttps: boolean;
+}
+
+export interface LiveCategorySummary {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface LiveCountrySummary {
+  code: string;
+  name: string;
+  count: number;
+}
+
+export interface LiveChannelsResponse {
+  provider: string;
+  total: number;
+  filteredTotal: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  channels: LiveChannel[];
+  categories: LiveCategorySummary[];
+  countries: LiveCountrySummary[];
+  fetchedAt: number;
 }

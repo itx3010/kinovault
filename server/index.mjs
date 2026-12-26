@@ -19,6 +19,7 @@ import {
   searchTmdbMulti,
   updateTmdbKey
 } from './releases.mjs';
+import { handleLiveStreamProxy, listLiveChannels } from './liveChannels.mjs';
 import { resolvePlayerServers } from './servers.mjs';
 
 const DIST_DIR = process.env.KINOVAULT_DIST_DIR || join(process.cwd(), 'dist');
@@ -127,6 +128,24 @@ export function createAppServer() {
         const body = await readJsonBody(req);
         const result = await updateTmdbKey(body.tmdbKey || '');
         return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/live/channels' && req.method === 'GET') {
+        const result = await listLiveChannels({
+          q: searchParams.get('q') || '',
+          category: searchParams.get('category') || '',
+          country: searchParams.get('country') || '',
+          httpsOnly: searchParams.get('httpsOnly') === '1' || searchParams.get('httpsOnly') === 'true',
+          page: searchParams.get('page') || 1,
+          limit: searchParams.get('limit') || 48,
+          refresh: searchParams.get('refresh') === '1'
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/live/proxy' && req.method === 'GET') {
+        const targetUrl = searchParams.get('url') || '';
+        return await handleLiveStreamProxy(req, res, targetUrl);
       }
 
       if (pathname === '/api/player/resolve' && req.method === 'GET') {

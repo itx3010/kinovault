@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  buildLiveChannelCatalog,
+  isSafeUpstreamUrl,
+  queryLiveChannels,
+  rewriteM3u8Playlist
+} from '../server/liveChannels.mjs';
+import { createAppServer } from '../server/index.mjs';
+
+describe('live channels catalog builder and query', () => {
+  const sampleCatalog = buildLiveChannelCatalog({
+    channels: [
+      {
+        id: 'BBCNews.uk',
+        name: 'BBC News',
+        alt_names: ['BBC World'],
+        network: 'BBC',
+        country: 'GB',
+        categories: ['news'],
+        is_nsfw: false,
+        website: 'https://www.bbc.com/news'
+      },
+      {
+        id: 'NasaTV.us',
+        name: 'NASA TV',
+        alt_names: [],
+        network: 'NASA',
+        country: 'US',
+        categories: ['science', 'documentary'],
+        is_nsfw: false,
+        website: 'https://www.nasa.gov'
+      },
+      {
+        id: 'AdultChan.xx',
+        name: 'Blocked Adult',
+        country: 'US',
+        categories: ['xxx'],
+        is_nsfw: true
+      }
+    ],
+    streams: [
+      {
+        channel: 'BBCNews.uk',
+        url: 'http://cdn.example.org/bbc/low.m3u8',
+        quality: '480p',
+        labels: []
+      },
+      {
+        channel: 'BBCNews.uk',
+        url: 'https://cdn.example.org/bbc/hd.m3u8',
+        quality: '1080p',
+        labels: []
+      },
+      {
+        channel: 'BBCNews.uk',
+        url: 'https://cdn.example.org/bbc/hd.m3u8',
+        quality: '1080p',
+        labels: []
+      },
+      {
+        channel: 'NasaTV.us',
+        url: 'https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8',
+        quality: '720p',
+        labels: []
+      },
+      {
+        channel: 'AdultChan.xx',
+        url: 'https://example.org/adult.m3u8',
+        quality: '720p',
+        labels: []
+      },
+      {
+        channel: null,
+        title: 'Local Civic Stream',
+        url: 'http://civic.example.org/live.m3u8',
+        quality: '720p',
+        labels: []
+      }
+    ],
+    logos: [
+      { channel: 'BBCNews.uk', in_use: true, url: 'http://img.example.org/bbc.png' },
+      { channel: 'BBCNews.uk', in_use: true, url: 'https://img.example.org/bbc.png' }
+    ],
+    categories: [
+      { id: 'news', name: 'News' },
+      { id: 'science', name: 'Science' },
+      { id: 'documentary', name: 'Documentary' },
+      { id: 'general', name: 'General' }
+    ],
+    countries: [
+      { code: 'GB', name: 'United Kingdom' },
+      { code: 'US', name: 'United States' }
+    ]
+  });
+
+  it('excludes NSFW channels, deduplicates streams, prefers HTTPS and higher quality, and retains standalone streams', () => {
+    assert.equal(sampleCatalog.total, 3);
+    const bbc = sampleCatalog.channels.find((c) => c.id === 'BBCNews.uk');
+    assert.ok(bbc);
+    assert.equal(bbc.streams.length, 2);
+    assert.equal(bbc.streams[0].url, 'https://cdn.example.org/bbc/hd.m3u8');
+    assert.equal(bbc.logoUrl, 'https://img.example.org/bbc.png');
+    assert.equal(bbc.countryName, 'United Kingdom');
+    assert.equal(sampleCatalog.channels.some((c) => c.id === 'AdultChan.xx'), false);
+    assert.equal(sampleCatalog.channels.some((c) => c.name === 'Local Civic Stream'), true);
+  });
+
+  it('filters by query, category, country, and httpsOnly', () => {
+    const httpsRes = queryLiveChannels(sampleCatalog, { httpsOnly: true });
+    assert.equal(httpsRes.filteredTotal, 2);
+    assert.equal(httpsRes.channels.every((c) => c.streams.every((s) => s.https)), true);
+
+    const ukNews = queryLiveChannels(sampleCatalog, { category: 'news', country: 'GB', q: 'bbc' });
+    assert.equal(ukNews.filteredTotal, 1);
+    assert.equal(ukNews.channels[0].id, 'BBCNews.uk');
+  });
+});
+
+describe('live stream proxy safety and m3u8 rewriting', () => {
+  it('blocks loopback, private IPv4, link-local, and non-HTTP schemes', () => {
+    assert.equal(isSafeUpstreamUrl('https://stream.example.com/live.m3u8'), true);
+    assert.equal(isSafeUpstreamUrl('http://127.0.0.1:8080/secret.m3u8'), false);
+    assert.equal(isSafeUpstreamUrl('http://localhost/secret.m3u8'), false);
+    assert.equal(isSafeUpstreamUrl('http://169.254.169.254/latest/meta-data/'), false);
+    assert.equal(isSafeUpstreamUrl('http://10.0.0.5/internal.m3u8'), false);
+    assert.equal(isSafeUpstreamUrl('http://192.168.1.1/stream.m3u8'), false);
+    assert.equal(isSafeUpstreamUrl('file:///etc/passwd'), false);
+  });
+
+  it('rewrites relative and absolute HLS playlist entries and key URIs through the proxy', () => {
+    const manifest = [
+      '#EXTM3U',
+      '#EXT-X-KEY:METHOD=AES-128,URI="keys/enc.key"',
+      '#EXTINF:6.0,',
+      'seg001.ts',
+      'https://cdn.example.com/sub/seg002.ts'
+    ].join('\n');
+
+    const rewritten = rewriteM3u8Playlist(manifest, 'https://cdn.example.com/hls/master.m3u8');
+    assert.match(rewritten, /URI="\/api\/live\/proxy\?url=https%3A%2F%2Fcdn\.example\.com%2Fhls%2Fkeys%2Fenc\.key"/);
+    assert.match(rewritten, /\/api\/live\/proxy\?url=https%3A%2F%2Fcdn\.example\.com%2Fhls%2Fseg001\.ts/);
+    assert.match(rewritten, /\/api\/live\/proxy\?url=https%3A%2F%2Fcdn\.example\.com%2Fsub%2Fseg002\.ts/);
+  });
+
+  it('serves /api/live/channels and rejects restricted URLs on /api/live/proxy', async () => {
+    const server = createAppServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      const badProxy = await fetch(`${base}/api/live/proxy?url=${encodeURIComponent('http://127.0.0.1:3001/api/health')}`);
+      assert.equal(badProxy.status, 400);
+
+      const liveRes = await fetch(`${base}/api/live/channels?limit=12&httpsOnly=1`);
+      assert.equal(liveRes.status, 200);
+      const data = await liveRes.json();
+      assert.ok(data.total > 1000, `Expected >1000 live channels, got ${data.total}`);
+      assert.equal(data.channels.length, 12);
+      assert.ok(data.categories.length > 5);
+      assert.ok(data.countries.length > 20);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});

@@ -1,0 +1,455 @@
+import { TtlCache, fetchJsonWithTimeout } from './cache.mjs';
+
+const IPTV_API_BASE = 'https://iptv-org.github.io/api';
+const CATALOG_TTL_MS = 30 * 60 * 1000;
+const liveCache = new TtlCache(CATALOG_TTL_MS, 8);
+
+const QUALITY_RANK = {
+  '2160p': 6,
+  '1440p': 5,
+  '1080p': 4,
+  '720p': 3,
+  '576p': 2,
+  '480p': 1,
+  '360p': 0
+};
+
+function qualityScore(quality) {
+  if (!quality || typeof quality !== 'string') return -1;
+  const clean = quality.trim().toLowerCase();
+  if (clean in QUALITY_RANK) return QUALITY_RANK[clean];
+  const m = clean.match(/(\d{3,4})p/);
+  return m ? Math.min(6, Math.floor(Number(m[1]) / 360)) : -1;
+}
+
+function isPenalizedLabel(labels) {
+  if (!Array.isArray(labels) || labels.length === 0) return false;
+  return labels.some((label) => /geo-blocked|not 24\/7/i.test(String(label || '')));
+}
+
+function normalizeUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function isSafeUpstreamUrl(rawUrl) {
+  const normalized = normalizeUrl(rawUrl);
+  if (!normalized) return false;
+  let parsed;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
+    return false;
+  }
+  if (host === '::1' || host === '0:0:0:0:0:0:0:1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) {
+    return false;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function rewriteM3u8Playlist(playlistText, baseUrl, proxyPrefix = '/api/live/proxy?url=') {
+  const lines = String(playlistText || '').split(/\r?\n/);
+  return lines
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith('#')) {
+        return line.replace(/URI="([^"]+)"/gi, (_match, uriVal) => {
+          try {
+            const resolved = new URL(uriVal, baseUrl).toString();
+            if (!isSafeUpstreamUrl(resolved)) return `URI="${uriVal}"`;
+            return `URI="${proxyPrefix}${encodeURIComponent(resolved)}"`;
+          } catch {
+            return `URI="${uriVal}"`;
+          }
+        });
+      }
+      try {
+        const resolved = new URL(trimmed, baseUrl).toString();
+        if (!isSafeUpstreamUrl(resolved)) return line;
+        return `${proxyPrefix}${encodeURIComponent(resolved)}`;
+      } catch {
+        return line;
+      }
+    })
+    .join('\n');
+}
+
+export function buildLiveChannelCatalog({
+  channels = [],
+  streams = [],
+  logos = [],
+  categories = [],
+  countries = []
+}) {
+  const channelMap = new Map();
+  for (const ch of channels) {
+    if (!ch || !ch.id || ch.is_nsfw) continue;
+    channelMap.set(ch.id, ch);
+  }
+
+  const countryNameMap = new Map();
+  for (const c of countries) {
+    if (c && c.code && c.name) {
+      countryNameMap.set(String(c.code).toUpperCase(), String(c.name));
+    }
+  }
+
+  const categoryNameMap = new Map();
+  for (const cat of categories) {
+    if (cat && cat.id && cat.name) {
+      categoryNameMap.set(String(cat.id).toLowerCase(), String(cat.name));
+    }
+  }
+
+  const logoMap = new Map();
+  for (const logo of logos) {
+    if (!logo || !logo.channel || logo.in_use === false) continue;
+    const url = normalizeUrl(logo.url);
+    if (!url) continue;
+    const existing = logoMap.get(logo.channel);
+    const isHttps = url.startsWith('https://');
+    if (!existing || (!existing.startsWith('https://') && isHttps)) {
+      logoMap.set(logo.channel, url);
+    }
+  }
+
+  const grouped = new Map();
+  const seenUrlsPerChannel = new Map();
+
+  for (const stream of streams) {
+    if (!stream) continue;
+    const url = normalizeUrl(stream.url);
+    if (!url) continue;
+
+    const rawChannelId = typeof stream.channel === 'string' && stream.channel.trim() ? stream.channel.trim() : '';
+    const matched = rawChannelId ? channelMap.get(rawChannelId) : null;
+    if (rawChannelId && !matched) {
+      const existsAsNsfw = channels.some((c) => c && c.id === rawChannelId && c.is_nsfw);
+      if (existsAsNsfw) continue;
+    }
+
+    const fallbackTitle = typeof stream.title === 'string' ? stream.title.trim() : '';
+    if (!matched && !fallbackTitle) continue;
+
+    const key = matched
+      ? matched.id
+      : `standalone:${fallbackTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 64)}`;
+
+    let urlSet = seenUrlsPerChannel.get(key);
+    if (!urlSet) {
+      urlSet = new Set();
+      seenUrlsPerChannel.set(key, urlSet);
+    }
+    if (urlSet.has(url)) continue;
+    urlSet.add(url);
+
+    const streamEntry = {
+      url,
+      quality: typeof stream.quality === 'string' && stream.quality.trim() ? stream.quality.trim() : null,
+      title: fallbackTitle || null,
+      labels: Array.isArray(stream.labels) ? stream.labels.filter((l) => typeof l === 'string' && l.trim()) : [],
+      https: url.startsWith('https://'),
+      referrer: typeof stream.referrer === 'string' && stream.referrer.trim() ? stream.referrer.trim() : null,
+      userAgent: typeof stream.user_agent === 'string' && stream.user_agent.trim() ? stream.user_agent.trim() : null
+    };
+
+    let record = grouped.get(key);
+    if (!record) {
+      const countryCode = matched?.country ? String(matched.country).toUpperCase() : 'INT';
+      const cats =
+        Array.isArray(matched?.categories) && matched.categories.length > 0
+          ? matched.categories.map((c) => String(c).toLowerCase()).filter(Boolean)
+          : ['general'];
+      const website = matched?.website ? normalizeUrl(matched.website) || null : null;
+      record = {
+        id: key,
+        name: matched?.name || fallbackTitle,
+        altNames: Array.isArray(matched?.alt_names) ? matched.alt_names : [],
+        country: countryCode,
+        countryName: countryNameMap.get(countryCode) || (countryCode === 'INT' ? 'International' : countryCode),
+        categories: cats,
+        logoUrl: matched ? logoMap.get(matched.id) || null : null,
+        network: matched?.network || null,
+        website,
+        streams: [],
+        quality: null,
+        hasHttps: false
+      };
+      grouped.set(key, record);
+    }
+
+    record.streams.push(streamEntry);
+    if (streamEntry.https) record.hasHttps = true;
+  }
+
+  const list = [];
+  const categoryCounts = new Map();
+  const countryCounts = new Map();
+
+  for (const ch of grouped.values()) {
+    ch.streams.sort((a, b) => {
+      if (a.https !== b.https) return a.https ? -1 : 1;
+      const aPen = isPenalizedLabel(a.labels) ? 1 : 0;
+      const bPen = isPenalizedLabel(b.labels) ? 1 : 0;
+      if (aPen !== bPen) return aPen - bPen;
+      const qDiff = qualityScore(b.quality) - qualityScore(a.quality);
+      if (qDiff !== 0) return qDiff;
+      return a.url.localeCompare(b.url);
+    });
+
+    ch.quality = ch.streams.find((s) => s.quality)?.quality || null;
+
+    const searchBlob = [ch.name, ...ch.altNames, ch.network || '', ch.country, ch.countryName, ...ch.categories]
+      .join(' ')
+      .toLowerCase();
+
+    for (const catId of ch.categories) {
+      categoryCounts.set(catId, (categoryCounts.get(catId) || 0) + 1);
+    }
+    countryCounts.set(ch.country, (countryCounts.get(ch.country) || 0) + 1);
+
+    list.push({
+      id: ch.id,
+      name: ch.name,
+      country: ch.country,
+      countryName: ch.countryName,
+      categories: ch.categories,
+      logoUrl: ch.logoUrl,
+      network: ch.network,
+      website: ch.website,
+      streams: ch.streams,
+      quality: ch.quality,
+      hasHttps: ch.hasHttps,
+      _search: searchBlob
+    });
+  }
+
+  list.sort((a, b) => {
+    if (a.hasHttps !== b.hasHttps) return a.hasHttps ? -1 : 1;
+    const aLogo = a.logoUrl ? 1 : 0;
+    const bLogo = b.logoUrl ? 1 : 0;
+    if (aLogo !== bLogo) return bLogo - aLogo;
+    const qDiff = qualityScore(b.quality) - qualityScore(a.quality);
+    if (qDiff !== 0) return qDiff;
+    return a.name.localeCompare(b.name);
+  });
+
+  const categoryList = Array.from(categoryCounts.entries())
+    .map(([id, count]) => ({
+      id,
+      name: categoryNameMap.get(id) || id.charAt(0).toUpperCase() + id.slice(1),
+      count
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  const countryList = Array.from(countryCounts.entries())
+    .map(([code, count]) => ({
+      code,
+      name: countryNameMap.get(code) || (code === 'INT' ? 'International' : code),
+      count
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  return {
+    provider: 'iptv-org Open Live TV',
+    total: list.length,
+    channels: list,
+    categories: categoryList,
+    countries: countryList,
+    fetchedAt: Date.now()
+  };
+}
+
+export function queryLiveChannels(catalog, options = {}) {
+  const q = String(options.q || '').trim().toLowerCase();
+  const category = String(options.category || '').trim().toLowerCase();
+  const country = String(options.country || '').trim().toUpperCase();
+  const httpsOnly = Boolean(options.httpsOnly);
+  const page = Math.max(1, Number(options.page) || 1);
+  const pageSize = Math.max(12, Math.min(120, Number(options.limit || options.pageSize) || 48));
+
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+  const filtered = [];
+
+  for (const ch of catalog.channels) {
+    if (httpsOnly && !ch.hasHttps) continue;
+    if (category && !ch.categories.includes(category)) continue;
+    if (country && ch.country !== country) continue;
+    if (tokens.length > 0 && !tokens.every((t) => ch._search.includes(t))) continue;
+
+    if (httpsOnly) {
+      const httpsStreams = ch.streams.filter((s) => s.https);
+      if (httpsStreams.length === 0) continue;
+      filtered.push({
+        id: ch.id,
+        name: ch.name,
+        country: ch.country,
+        countryName: ch.countryName,
+        categories: ch.categories,
+        logoUrl: ch.logoUrl,
+        network: ch.network,
+        website: ch.website,
+        streams: httpsStreams,
+        quality: httpsStreams.find((s) => s.quality)?.quality || ch.quality,
+        hasHttps: true
+      });
+    } else {
+      filtered.push({
+        id: ch.id,
+        name: ch.name,
+        country: ch.country,
+        countryName: ch.countryName,
+        categories: ch.categories,
+        logoUrl: ch.logoUrl,
+        network: ch.network,
+        website: ch.website,
+        streams: ch.streams,
+        quality: ch.quality,
+        hasHttps: ch.hasHttps
+      });
+    }
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+
+  return {
+    provider: catalog.provider,
+    total: catalog.total,
+    filteredTotal: filtered.length,
+    page: safePage,
+    pageSize,
+    totalPages,
+    channels: filtered.slice(start, start + pageSize),
+    categories: catalog.categories,
+    countries: catalog.countries,
+    fetchedAt: catalog.fetchedAt
+  };
+}
+
+export async function getLiveChannelCatalog(forceRefresh = false) {
+  if (!forceRefresh) {
+    const cached = liveCache.get('catalog');
+    if (cached) return cached;
+  }
+
+  const [channels, streams, logos, categories, countries] = await Promise.all([
+    fetchJsonWithTimeout(`${IPTV_API_BASE}/channels.json`, {}, 15000, 2),
+    fetchJsonWithTimeout(`${IPTV_API_BASE}/streams.json`, {}, 15000, 2),
+    fetchJsonWithTimeout(`${IPTV_API_BASE}/logos.json`, {}, 15000, 2).catch(() => []),
+    fetchJsonWithTimeout(`${IPTV_API_BASE}/categories.json`, {}, 15000, 1).catch(() => []),
+    fetchJsonWithTimeout(`${IPTV_API_BASE}/countries.json`, {}, 15000, 1).catch(() => [])
+  ]);
+
+  const catalog = buildLiveChannelCatalog({ channels, streams, logos, categories, countries });
+  liveCache.set('catalog', catalog, CATALOG_TTL_MS);
+  return catalog;
+}
+
+export async function listLiveChannels(params = {}) {
+  const forceRefresh = params.refresh === '1' || params.refresh === true;
+  const catalog = await getLiveChannelCatalog(forceRefresh);
+  return queryLiveChannels(catalog, params);
+}
+
+export async function handleLiveStreamProxy(req, res, targetUrl) {
+  if (!isSafeUpstreamUrl(targetUrl)) {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: 'Invalid or restricted stream URL.' }));
+    return;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 14000);
+  req.on('close', () => controller.abort());
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+        Accept: '*/*'
+      }
+    });
+
+    if (!upstream.ok) {
+      res.writeHead(upstream.status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Access-Control-Allow-Origin': '*'
+      });
+      res.end(JSON.stringify({ error: `Stream returned HTTP ${upstream.status}` }));
+      return;
+    }
+
+    const finalUrl = upstream.url || targetUrl;
+    if (!isSafeUpstreamUrl(finalUrl)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Blocked redirect target.' }));
+      return;
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+    const isM3u8 =
+      /mpegurl|m3u8/i.test(contentType) ||
+      /\.m3u8(\?|$)/i.test(finalUrl);
+
+    if (isM3u8) {
+      const text = await upstream.text();
+      const rewritten = rewriteM3u8Playlist(text, finalUrl);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*'
+      });
+      res.end(rewritten);
+      return;
+    }
+
+    const buffer = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*'
+    });
+    res.end(buffer);
+  } catch (err) {
+    const isAbort = err && err.name === 'AbortError';
+    res.writeHead(isAbort ? 504 : 502, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*'
+    });
+    res.end(JSON.stringify({ error: isAbort ? 'Stream timed out.' : 'Unable to reach live stream.' }));
+  } finally {
+    clearTimeout(timeout);
+  }
+}

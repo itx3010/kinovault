@@ -1,0 +1,400 @@
+import type {
+  LiveCategorySummary,
+  LiveChannel,
+  LiveChannelsResponse,
+  LiveCountrySummary,
+  LiveStreamSource
+} from './types';
+
+const IPTV_API_BASE = 'https://iptv-org.github.io/api';
+const CATALOG_TTL_MS = 30 * 60 * 1000;
+
+interface RawChannel {
+  id?: string;
+  name?: string;
+  alt_names?: string[];
+  network?: string | null;
+  country?: string;
+  categories?: string[];
+  is_nsfw?: boolean;
+  website?: string | null;
+}
+
+interface RawStream {
+  channel?: string | null;
+  title?: string | null;
+  url?: string;
+  quality?: string | null;
+  labels?: string[];
+  referrer?: string | null;
+  user_agent?: string | null;
+}
+
+interface RawLogo {
+  channel?: string;
+  in_use?: boolean;
+  url?: string;
+}
+
+interface RawCategory {
+  id?: string;
+  name?: string;
+}
+
+interface RawCountry {
+  code?: string;
+  name?: string;
+}
+
+interface IndexedChannel extends LiveChannel {
+  searchBlob: string;
+}
+
+interface LiveCatalogCache {
+  provider: string;
+  total: number;
+  channels: IndexedChannel[];
+  categories: LiveCategorySummary[];
+  countries: LiveCountrySummary[];
+  fetchedAt: number;
+  expiresAt: number;
+}
+
+const QUALITY_RANK: Record<string, number> = {
+  '2160p': 6,
+  '1440p': 5,
+  '1080p': 4,
+  '720p': 3,
+  '576p': 2,
+  '480p': 1,
+  '360p': 0
+};
+
+let staticCatalogCache: LiveCatalogCache | null = null;
+let inFlightCatalogPromise: Promise<LiveCatalogCache> | null = null;
+
+export function clearStaticLiveChannelsCache(): void {
+  staticCatalogCache = null;
+}
+
+function qualityScore(quality: string | null): number {
+  if (!quality) return -1;
+  const clean = quality.trim().toLowerCase();
+  if (clean in QUALITY_RANK) return QUALITY_RANK[clean];
+  const m = clean.match(/(\d{3,4})p/);
+  return m ? Math.min(6, Math.floor(Number(m[1]) / 360)) : -1;
+}
+
+function isPenalizedLabel(labels: string[]): boolean {
+  return labels.some((label) => /geo-blocked|not 24\/7/i.test(label));
+}
+
+function normalizeUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+async function fetchJson<T>(url: string, signal?: AbortSignal, timeoutMs = 15000): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const onCallerAbort = () => controller.abort();
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  try {
+    const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
+    if (!res.ok) {
+      throw new Error(`Live TV directory request failed (${res.status})`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+function buildIndexedCatalog(
+  channels: RawChannel[],
+  streams: RawStream[],
+  logos: RawLogo[],
+  categories: RawCategory[],
+  countries: RawCountry[]
+): LiveCatalogCache {
+  const nsfwIds = new Set<string>();
+  const channelMap = new Map<string, RawChannel>();
+  for (const ch of channels) {
+    if (!ch?.id) continue;
+    if (ch.is_nsfw) {
+      nsfwIds.add(ch.id);
+      continue;
+    }
+    channelMap.set(ch.id, ch);
+  }
+
+  const countryNameMap = new Map<string, string>();
+  for (const c of countries) {
+    if (c?.code && c?.name) {
+      countryNameMap.set(c.code.toUpperCase(), c.name);
+    }
+  }
+
+  const categoryNameMap = new Map<string, string>();
+  for (const cat of categories) {
+    if (cat?.id && cat?.name) {
+      categoryNameMap.set(cat.id.toLowerCase(), cat.name);
+    }
+  }
+
+  const logoMap = new Map<string, string>();
+  for (const logo of logos) {
+    if (!logo?.channel || logo.in_use === false) continue;
+    const url = normalizeUrl(logo.url);
+    if (!url) continue;
+    const existing = logoMap.get(logo.channel);
+    if (!existing || (!existing.startsWith('https://') && url.startsWith('https://'))) {
+      logoMap.set(logo.channel, url);
+    }
+  }
+
+  const grouped = new Map<string, LiveChannel & { altNames: string[] }>();
+  const seenUrlsPerChannel = new Map<string, Set<string>>();
+
+  for (const stream of streams) {
+    const url = normalizeUrl(stream?.url);
+    if (!url) continue;
+
+    const rawId = typeof stream.channel === 'string' ? stream.channel.trim() : '';
+    if (rawId && nsfwIds.has(rawId)) continue;
+    const matched = rawId ? channelMap.get(rawId) : undefined;
+    const fallbackTitle = typeof stream.title === 'string' ? stream.title.trim() : '';
+    if (!matched && !fallbackTitle) continue;
+
+    const key = matched
+      ? matched.id!
+      : `standalone:${fallbackTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 64)}`;
+
+    let urlSet = seenUrlsPerChannel.get(key);
+    if (!urlSet) {
+      urlSet = new Set();
+      seenUrlsPerChannel.set(key, urlSet);
+    }
+    if (urlSet.has(url)) continue;
+    urlSet.add(url);
+
+    const streamEntry: LiveStreamSource = {
+      url,
+      quality: typeof stream.quality === 'string' && stream.quality.trim() ? stream.quality.trim() : null,
+      title: fallbackTitle || null,
+      labels: Array.isArray(stream.labels) ? stream.labels.filter((l) => typeof l === 'string' && l.trim()) : [],
+      https: url.startsWith('https://'),
+      referrer: typeof stream.referrer === 'string' && stream.referrer.trim() ? stream.referrer.trim() : null,
+      userAgent: typeof stream.user_agent === 'string' && stream.user_agent.trim() ? stream.user_agent.trim() : null
+    };
+
+    let record = grouped.get(key);
+    if (!record) {
+      const countryCode = matched?.country ? matched.country.toUpperCase() : 'INT';
+      const cats =
+        Array.isArray(matched?.categories) && matched.categories.length > 0
+          ? matched.categories.map((c) => String(c).toLowerCase()).filter(Boolean)
+          : ['general'];
+      const website = matched?.website ? normalizeUrl(matched.website) || null : null;
+      record = {
+        id: key,
+        name: matched?.name || fallbackTitle,
+        altNames: Array.isArray(matched?.alt_names) ? matched.alt_names : [],
+        country: countryCode,
+        countryName: countryNameMap.get(countryCode) || (countryCode === 'INT' ? 'International' : countryCode),
+        categories: cats,
+        logoUrl: matched?.id ? logoMap.get(matched.id) || null : null,
+        network: matched?.network || null,
+        website,
+        streams: [],
+        quality: null,
+        hasHttps: false
+      };
+      grouped.set(key, record);
+    }
+
+    record.streams.push(streamEntry);
+    if (streamEntry.https) record.hasHttps = true;
+  }
+
+  const indexed: IndexedChannel[] = [];
+  const categoryCounts = new Map<string, number>();
+  const countryCounts = new Map<string, number>();
+
+  for (const ch of grouped.values()) {
+    ch.streams.sort((a, b) => {
+      if (a.https !== b.https) return a.https ? -1 : 1;
+      const aPen = isPenalizedLabel(a.labels) ? 1 : 0;
+      const bPen = isPenalizedLabel(b.labels) ? 1 : 0;
+      if (aPen !== bPen) return aPen - bPen;
+      const qDiff = qualityScore(b.quality) - qualityScore(a.quality);
+      if (qDiff !== 0) return qDiff;
+      return a.url.localeCompare(b.url);
+    });
+    ch.quality = ch.streams.find((s) => s.quality)?.quality || null;
+
+    for (const catId of ch.categories) {
+      categoryCounts.set(catId, (categoryCounts.get(catId) || 0) + 1);
+    }
+    countryCounts.set(ch.country, (countryCounts.get(ch.country) || 0) + 1);
+
+    indexed.push({
+      id: ch.id,
+      name: ch.name,
+      country: ch.country,
+      countryName: ch.countryName,
+      categories: ch.categories,
+      logoUrl: ch.logoUrl,
+      network: ch.network,
+      website: ch.website,
+      streams: ch.streams,
+      quality: ch.quality,
+      hasHttps: ch.hasHttps,
+      searchBlob: [ch.name, ...ch.altNames, ch.network || '', ch.country, ch.countryName, ...ch.categories]
+        .join(' ')
+        .toLowerCase()
+    });
+  }
+
+  indexed.sort((a, b) => {
+    if (a.hasHttps !== b.hasHttps) return a.hasHttps ? -1 : 1;
+    const aLogo = a.logoUrl ? 1 : 0;
+    const bLogo = b.logoUrl ? 1 : 0;
+    if (aLogo !== bLogo) return bLogo - aLogo;
+    const qDiff = qualityScore(b.quality) - qualityScore(a.quality);
+    if (qDiff !== 0) return qDiff;
+    return a.name.localeCompare(b.name);
+  });
+
+  const categoryList: LiveCategorySummary[] = Array.from(categoryCounts.entries())
+    .map(([id, count]) => ({
+      id,
+      name: categoryNameMap.get(id) || id.charAt(0).toUpperCase() + id.slice(1),
+      count
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  const countryList: LiveCountrySummary[] = Array.from(countryCounts.entries())
+    .map(([code, count]) => ({
+      code,
+      name: countryNameMap.get(code) || (code === 'INT' ? 'International' : code),
+      count
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  const now = Date.now();
+  return {
+    provider: 'iptv-org Open Live TV',
+    total: indexed.length,
+    channels: indexed,
+    categories: categoryList,
+    countries: countryList,
+    fetchedAt: now,
+    expiresAt: now + CATALOG_TTL_MS
+  };
+}
+
+async function ensureStaticCatalog(forceRefresh: boolean, signal?: AbortSignal): Promise<LiveCatalogCache> {
+  if (!forceRefresh && staticCatalogCache && Date.now() < staticCatalogCache.expiresAt) {
+    return staticCatalogCache;
+  }
+
+  if (!forceRefresh && inFlightCatalogPromise) {
+    return inFlightCatalogPromise;
+  }
+
+  const loadPromise = Promise.all([
+    fetchJson<RawChannel[]>(`${IPTV_API_BASE}/channels.json`, signal),
+    fetchJson<RawStream[]>(`${IPTV_API_BASE}/streams.json`, signal),
+    fetchJson<RawLogo[]>(`${IPTV_API_BASE}/logos.json`, signal).catch(() => [] as RawLogo[]),
+    fetchJson<RawCategory[]>(`${IPTV_API_BASE}/categories.json`, signal).catch(() => [] as RawCategory[]),
+    fetchJson<RawCountry[]>(`${IPTV_API_BASE}/countries.json`, signal).catch(() => [] as RawCountry[])
+  ])
+    .then(([channels, streams, logos, categories, countries]) => {
+      const built = buildIndexedCatalog(channels, streams, logos, categories, countries);
+      staticCatalogCache = built;
+      return built;
+    })
+    .finally(() => {
+      inFlightCatalogPromise = null;
+    });
+
+  inFlightCatalogPromise = loadPromise;
+  return loadPromise;
+}
+
+export interface LiveChannelQuery {
+  q?: string;
+  category?: string;
+  country?: string;
+  httpsOnly?: boolean;
+  page?: number;
+  limit?: number;
+  refresh?: boolean;
+}
+
+export async function staticFetchLiveChannels(
+  params: LiveChannelQuery = {},
+  signal?: AbortSignal
+): Promise<LiveChannelsResponse> {
+  const catalog = await ensureStaticCatalog(Boolean(params.refresh), signal);
+  const q = String(params.q || '').trim().toLowerCase();
+  const category = String(params.category || '').trim().toLowerCase();
+  const country = String(params.country || '').trim().toUpperCase();
+  const httpsOnly = Boolean(params.httpsOnly);
+  const page = Math.max(1, Number(params.page) || 1);
+  const pageSize = Math.max(12, Math.min(120, Number(params.limit) || 48));
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+  const filtered: LiveChannel[] = [];
+  for (const ch of catalog.channels) {
+    if (httpsOnly && !ch.hasHttps) continue;
+    if (category && !ch.categories.includes(category)) continue;
+    if (country && ch.country !== country) continue;
+    if (tokens.length > 0 && !tokens.every((t) => ch.searchBlob.includes(t))) continue;
+
+    const streams = httpsOnly ? ch.streams.filter((s) => s.https) : ch.streams;
+    if (streams.length === 0) continue;
+
+    filtered.push({
+      id: ch.id,
+      name: ch.name,
+      country: ch.country,
+      countryName: ch.countryName,
+      categories: ch.categories,
+      logoUrl: ch.logoUrl,
+      network: ch.network,
+      website: ch.website,
+      streams,
+      quality: streams.find((s) => s.quality)?.quality || ch.quality,
+      hasHttps: httpsOnly ? true : ch.hasHttps
+    });
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+
+  return {
+    provider: catalog.provider,
+    total: catalog.total,
+    filteredTotal: filtered.length,
+    page: safePage,
+    pageSize,
+    totalPages,
+    channels: filtered.slice(start, start + pageSize),
+    categories: catalog.categories,
+    countries: catalog.countries,
+    fetchedAt: catalog.fetchedAt
+  };
+}

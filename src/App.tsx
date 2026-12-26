@@ -32,6 +32,7 @@ import {
 import { registerAndroidBackHandler } from './capacitor';
 import { CatalogRow } from './components/CatalogRow';
 import { ContinueWatchingRow } from './components/ContinueWatchingRow';
+import { LiveTvView } from './components/LiveTvView';
 import { MovieCard } from './components/MovieCard';
 import { Top10Row } from './components/Top10Row';
 import { WebIntroSplash } from './components/WebIntroSplash';
@@ -39,6 +40,7 @@ import { isWebsiteRuntime } from './runtime';
 import {
   addRecentSearch,
   clearRecentSearches,
+  loadFavoriteLiveChannels,
   loadProgressMap,
   loadRecentSearches,
   loadWatchlist,
@@ -46,12 +48,14 @@ import {
   recordWatchOpen,
   removeProgressEntry,
   removeRecentSearch,
+  saveFavoriteLiveChannels,
   saveProgressEntry,
   saveWatchlist
 } from './storage';
 import type {
   BrowseSort,
   CatalogTab,
+  LiveChannel,
   MediaType,
   MovieListResponse,
   MovieSummary,
@@ -61,6 +65,7 @@ import type {
 
 const LazyTheaterModal = lazy(() => import('./components/TheaterModal'));
 const LazyProviderSettingsModal = lazy(() => import('./components/ProviderSettingsModal'));
+const LazyLiveChannelModal = lazy(() => import('./components/LiveChannelModal'));
 
 interface RowDefinition {
   id: string;
@@ -120,6 +125,7 @@ const NAV_ITEMS: { id: CatalogTab; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'tv', label: 'TV Shows' },
   { id: 'movies', label: 'Movies' },
+  { id: 'live', label: 'Live TV' },
   { id: 'new', label: 'New & Popular' },
   { id: 'mylist', label: 'My List' }
 ];
@@ -252,6 +258,9 @@ export function App() {
   const [gridError, setGridError] = useState<string | null>(null);
 
   const [watchlist, setWatchlist] = useState<MovieSummary[]>(() => loadWatchlist());
+  const [favoriteLiveIds, setFavoriteLiveIds] = useState<string[]>(() => loadFavoriteLiveChannels());
+  const [activeLiveChannel, setActiveLiveChannel] = useState<LiveChannel | null>(null);
+  const [activeLiveList, setActiveLiveList] = useState<LiveChannel[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, WatchProgress>>(() => loadProgressMap());
   const [selectedMovie, setSelectedMovie] = useState<MovieSummary | null>(null);
   const [modalFocusDetails, setModalFocusDetails] = useState(false);
@@ -354,6 +363,8 @@ export function App() {
         setProgressMap(loadProgressMap());
       } else if (e.key === 'kinovault:recent_searches') {
         setRecentSearches(loadRecentSearches());
+      } else if (e.key === 'kinovault:live_favorites') {
+        setFavoriteLiveIds(loadFavoriteLiveChannels());
       }
     };
     window.addEventListener('storage', onStorage);
@@ -361,14 +372,14 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const locked = Boolean(selectedMovie) || settingsOpen;
+    const locked = Boolean(selectedMovie) || Boolean(activeLiveChannel) || settingsOpen;
     if (!locked) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [selectedMovie, settingsOpen]);
+  }, [selectedMovie, activeLiveChannel, settingsOpen]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -413,7 +424,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (selectedMovie || settingsOpen) return;
+      if (selectedMovie || activeLiveChannel || settingsOpen) return;
       const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
       if (e.key === '/' && (!activeTag || !['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag))) {
         e.preventDefault();
@@ -427,12 +438,16 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedMovie, settingsOpen, searchOpen, searchInput]);
+  }, [selectedMovie, activeLiveChannel, settingsOpen, searchOpen, searchInput]);
 
   useEffect(() => {
     return registerAndroidBackHandler(() => {
       if (settingsOpen) {
         setSettingsOpen(false);
+        return true;
+      }
+      if (activeLiveChannel) {
+        setActiveLiveChannel(null);
         return true;
       }
       if (selectedMovie) {
@@ -458,14 +473,14 @@ export function App() {
       }
       return false;
     });
-  }, [settingsOpen, selectedMovie, searchOpen, searchInput, debouncedQuery, selectedGenre, browseSort, tab]);
+  }, [settingsOpen, activeLiveChannel, selectedMovie, searchOpen, searchInput, debouncedQuery, selectedGenre, browseSort, tab]);
 
   const isSearching = Boolean(debouncedQuery);
   const isBrowseFiltered =
     !isSearching && (tab === 'movies' || tab === 'tv') && (Boolean(selectedGenre) || browseSort !== 'popular');
 
   useEffect(() => {
-    if (isSearching || isBrowseFiltered || tab === 'mylist') return;
+    if (isSearching || isBrowseFiltered || tab === 'mylist' || tab === 'live') return;
 
     const cached = rowsCacheRef.current.get(tab);
     if (cached && cached.length > 0 && reloadTick === 0) {
@@ -575,6 +590,36 @@ export function App() {
   }, [isSearching, isBrowseFiltered, loadGrid, reloadTick]);
 
   const savedKeys = useMemo(() => new Set(watchlist.map(movieKey)), [watchlist]);
+  const favoriteLiveSet = useMemo(() => new Set(favoriteLiveIds), [favoriteLiveIds]);
+
+  const toggleFavoriteLiveChannel = useCallback(
+    (channel: LiveChannel) => {
+      let removed = false;
+      setFavoriteLiveIds((prev) => {
+        const exists = prev.includes(channel.id);
+        removed = exists;
+        const next = exists ? prev.filter((id) => id !== channel.id) : [channel.id, ...prev];
+        saveFavoriteLiveChannels(next);
+        return next;
+      });
+      showToast(
+        removed
+          ? `Removed "${channel.name}" from Live favorites`
+          : `Added "${channel.name}" to Live favorites`
+      );
+    },
+    [showToast]
+  );
+
+  const handleSelectLiveChannel = useCallback((channel: LiveChannel, list: LiveChannel[]) => {
+    setActiveLiveList(list);
+    setActiveLiveChannel(channel);
+  }, []);
+
+  const activeLiveIndex = useMemo(() => {
+    if (!activeLiveChannel) return -1;
+    return activeLiveList.findIndex((item) => item.id === activeLiveChannel.id);
+  }, [activeLiveChannel, activeLiveList]);
 
   const toggleWatchlist = useCallback(
     (movie: MovieSummary) => {
@@ -687,8 +732,14 @@ export function App() {
   const heroMovie = heroCandidates[heroIndex] || heroCandidates[0] || null;
 
   const showHero =
-    !isSearching && !isBrowseFiltered && tab !== 'mylist' && !rowsLoading && !rowsError && Boolean(heroMovie);
-  const solidHeader = scrolled || isSearching || isBrowseFiltered || tab === 'mylist' || !showHero;
+    !isSearching &&
+    !isBrowseFiltered &&
+    tab !== 'mylist' &&
+    tab !== 'live' &&
+    !rowsLoading &&
+    !rowsError &&
+    Boolean(heroMovie);
+  const solidHeader = scrolled || isSearching || isBrowseFiltered || tab === 'mylist' || tab === 'live' || !showHero;
 
   useEffect(() => {
     if (!showHero || heroCandidates.length <= 1 || heroPaused || selectedMovie || settingsOpen) return;
@@ -964,6 +1015,7 @@ export function App() {
                 onClick={() => handleTabChange(item.id)}
               >
                 <span>{item.label}</span>
+                {item.id === 'live' ? <span className="nf-nav-live-dot" aria-hidden="true" /> : null}
                 {item.id === 'mylist' && watchlist.length > 0 ? (
                   <span key={watchlist.length} className="nf-nav-badge tabular" aria-label={`${watchlist.length} saved`}>
                     {watchlist.length}
@@ -1200,6 +1252,12 @@ export function App() {
               </>
             )}
           </section>
+        ) : tab === 'live' ? (
+          <LiveTvView
+            favoriteIds={favoriteLiveSet}
+            onToggleFavorite={toggleFavoriteLiveChannel}
+            onSelectChannel={handleSelectLiveChannel}
+          />
         ) : tab === 'mylist' ? (
           <section className="nf-grid-page" aria-label="My List">
             <div className="nf-grid-header">
@@ -1671,7 +1729,7 @@ export function App() {
         </div>
       </footer>
 
-      {showBackToTop && !selectedMovie && !settingsOpen ? (
+      {showBackToTop && !selectedMovie && !activeLiveChannel && !settingsOpen ? (
         <button
           type="button"
           className="nf-back-to-top"
@@ -1717,6 +1775,29 @@ export function App() {
             onProgressUpdate={handleProgressUpdate}
             onRecordOpen={handleRecordOpen}
             onSelectRelated={(related) => openMovieModal(related, false)}
+          />
+        </Suspense>
+      ) : null}
+
+      {activeLiveChannel ? (
+        <Suspense fallback={<ModalFallback />}>
+          <LazyLiveChannelModal
+            channel={activeLiveChannel}
+            favorite={favoriteLiveSet.has(activeLiveChannel.id)}
+            canPrev={activeLiveIndex > 0}
+            canNext={activeLiveIndex >= 0 && activeLiveIndex < activeLiveList.length - 1}
+            onPrev={() => {
+              if (activeLiveIndex > 0) {
+                setActiveLiveChannel(activeLiveList[activeLiveIndex - 1]);
+              }
+            }}
+            onNext={() => {
+              if (activeLiveIndex >= 0 && activeLiveIndex < activeLiveList.length - 1) {
+                setActiveLiveChannel(activeLiveList[activeLiveIndex + 1]);
+              }
+            }}
+            onToggleFavorite={toggleFavoriteLiveChannel}
+            onClose={() => setActiveLiveChannel(null)}
           />
         </Suspense>
       ) : null}

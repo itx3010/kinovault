@@ -647,3 +647,38 @@ export function syncTop10RankChanges(
   }
   return changes;
 }
+
+const LIVE_FAVORITES_KEY = 'kinovault:live_favorites';
+
+export function loadFavoriteLiveChannels(storage: StorageLike | null = defaultStorage()): string[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(LIVE_FAVORITES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim())
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveFavoriteLiveChannels(
+  ids: string[],
+  storage: StorageLike | null = defaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    const clean = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0)));
+    storage.setItem(LIVE_FAVORITES_KEY, JSON.stringify(clean));
+  } catch {
+    return;
+  }
+}
+
