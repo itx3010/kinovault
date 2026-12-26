@@ -4611,6 +4611,10 @@ button {
   animation: kvIntroPillar 480ms var(--ease-out) 140ms forwards;
 }
 
+.kv-intro-pillar-right {
+  animation: kvIntroPillarRight 480ms var(--ease-out) 180ms forwards;
+}
+
 .kv-intro-chevron {
   animation: kvIntroChevron 500ms var(--ease-out) 240ms forwards;
 }
@@ -4626,12 +4630,12 @@ button {
 .kv-intro-wordmark {
   display: inline-flex;
   align-items: center;
-  gap: 0.02em;
-  font-size: clamp(22px, 3.6vw, 32px);
+  gap: 0.04em;
+  font-size: clamp(32px, 5vw, 46px);
   font-weight: 900;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.22em;
   color: var(--text-primary);
-  padding-left: 0.16em;
+  padding-left: 0.22em;
 }
 
 .kv-intro-letter {
@@ -4643,7 +4647,7 @@ button {
 }
 
 .kv-intro-bar-track {
-  width: 132px;
+  width: 148px;
   height: 2px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.12);
@@ -4657,7 +4661,33 @@ button {
   background: linear-gradient(90deg, var(--accent-600), var(--accent-400));
   transform-origin: left center;
   transform: scaleX(0);
-  animation: kvIntroBar 1480ms var(--ease-out) 160ms forwards;
+  animation: kvIntroBar 1980ms var(--ease-out) 180ms forwards;
+}
+
+.kv-intro-powered {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-top: 2px;
+  opacity: 0;
+  transform: translateY(8px);
+  filter: blur(4px);
+  animation: kvIntroLetter 520ms var(--ease-out) 1050ms forwards;
+}
+
+.kv-intro-powered-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.kv-intro-powered-brand {
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--accent-400);
 }
 
 .kv-intro-skip {
@@ -4734,6 +4764,17 @@ button {
   from {
     opacity: 0;
     transform: translateX(-60px) scaleY(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scaleY(1);
+  }
+}
+
+@keyframes kvIntroPillarRight {
+  from {
+    opacity: 0;
+    transform: translateX(60px) scaleY(0.7);
   }
   to {
     opacity: 1;

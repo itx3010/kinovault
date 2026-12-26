@@ -40,7 +40,7 @@
   },
   "build": {
     "appId": "com.itx3010.kinovault",
-    "productName": "KinoVault",
+    "productName": "101",
     "directories": {
       "output": "release"
     },

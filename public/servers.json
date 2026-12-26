@@ -11,8 +11,8 @@
       "name": "VidRift",
       "sandbox": false,
       "referrer": "strict-origin-when-cross-origin",
-      "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=KinoVault&brandColor=E50914&hide=title,server,lock,pip,cast&autoplay={autoplay}",
-      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=KinoVault&brandColor=E50914&hide=title,server,lock,pip,cast&autoplay={autoplay}"
+      "movie": "https://embed.vidrift.net/embed/movie/{id}?brand=101&brandColor=E50914&hide=title,server,lock,pip,cast&autoplay={autoplay}",
+      "tv": "https://embed.vidrift.net/embed/tv/{id}/{season}/{episode}?brand=101&brandColor=E50914&hide=title,server,lock,pip,cast&autoplay={autoplay}"
     },
     {
       "name": "EmbedWave",

@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.itx3010.kinovault',
-  appName: 'KinoVault',
+  appName: '101',
   webDir: 'dist',
   server: {
     androidScheme: 'https'

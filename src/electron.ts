@@ -40,5 +40,5 @@ export function electronBridge(): ElectronBridge | null {
 export const BROWSER_FILTER_STATUS: FilterStatus = {
   available: false,
   state: 'unsupported',
-  message: 'Scene scanning runs in the KinoVault desktop app.'
+  message: 'Scene scanning runs in the 101 desktop app.'
 };

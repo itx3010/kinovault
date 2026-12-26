@@ -540,7 +540,7 @@ export function ProviderSettingsModal({
         ) : null}
 
         <div className="settings-footer settings-divider">
-          <span className="settings-version tabular">KinoVault v{appVersion}</span>
+          <span className="settings-version tabular">101 v{appVersion}</span>
           <span className="settings-mode-badge">{runtimeMode}</span>
         </div>
       </div>

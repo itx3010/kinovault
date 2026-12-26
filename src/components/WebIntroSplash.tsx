@@ -5,8 +5,8 @@ interface WebIntroSplashProps {
   onComplete?: () => void;
 }
 
-const WORDMARK = 'KINOVAULT';
-const EXIT_START_MS = 1720;
+const WORDMARK = '101';
+const EXIT_START_MS = 2300;
 const EXIT_DURATION_MS = 480;
 
 function prefersReducedMotion(): boolean {
@@ -75,7 +75,7 @@ export function WebIntroSplash({ onComplete }: WebIntroSplashProps) {
     <div
       className={`kv-intro${exiting ? ' is-exiting' : ''}`}
       role="dialog"
-      aria-label="Welcome to KinoVault"
+      aria-label="Welcome to 101"
       aria-live="off"
       onClick={() => finishNow(true)}
     >
@@ -111,45 +111,58 @@ export function WebIntroSplash({ onComplete }: WebIntroSplashProps) {
               <rect width="1024" height="1024" fill="url(#kv-intro-bg)" />
               <rect
                 className="kv-intro-part kv-intro-pillar"
-                x="244"
-                y="236"
-                width="114"
-                height="552"
+                x="186"
+                y="262"
+                width="104"
+                height="500"
+                rx="24"
+                fill="url(#kv-intro-red)"
+              />
+              <circle
+                className="kv-intro-part kv-intro-chevron"
+                cx="512"
+                cy="512"
+                r="176"
+                fill="none"
+                stroke="url(#kv-intro-red)"
+                strokeWidth="76"
+              />
+              <path
+                className="kv-intro-part kv-intro-play"
+                d="M 476 446 Q 476 430 490 438 L 588 498 Q 602 507 602 512 Q 602 517 588 526 L 490 586 Q 476 594 476 578 Z"
+                fill="#ffffff"
+              />
+              <rect
+                className="kv-intro-part kv-intro-pillar-right"
+                x="734"
+                y="262"
+                width="104"
+                height="500"
                 rx="24"
                 fill="url(#kv-intro-red)"
               />
               <path
-                className="kv-intro-part kv-intro-chevron"
-                d="M 388 476 L 578 248 Q 592 236 610 236 L 686 236 Q 704 236 694 254 L 486 502 Q 478 512 486 522 L 694 770 Q 704 788 686 788 L 610 788 Q 592 788 578 776 L 388 548 Q 374 532 374 512 Q 374 492 388 476 Z"
-                fill="url(#kv-intro-red)"
-              />
-              <path
-                className="kv-intro-part kv-intro-play"
-                d="M 548 392 Q 548 368 568 380 L 772 496 Q 792 508 792 512 Q 792 516 772 528 L 568 644 Q 548 656 548 632 Z"
-                fill="url(#kv-intro-red)"
+                className="kv-intro-part kv-intro-shine"
+                d="M 210 266 L 266 266 Q 286 266 286 286 L 286 292 Q 286 272 266 272 L 210 272 Q 190 272 190 292 L 190 286 Q 190 266 210 266 Z"
+                fill="#FFFFFF"
+                fillOpacity="0.2"
               />
               <path
                 className="kv-intro-part kv-intro-shine"
-                d="M 268 240 L 334 240 Q 354 240 354 260 L 354 266 Q 354 246 334 246 L 268 246 Q 248 246 248 266 L 248 260 Q 248 240 268 240 Z"
+                d="M 758 266 L 814 266 Q 834 266 834 286 L 834 292 Q 834 272 814 272 L 758 272 Q 738 272 738 292 L 738 286 Q 738 266 758 266 Z"
                 fill="#FFFFFF"
-                fillOpacity="0.18"
-              />
-              <path
-                className="kv-intro-part kv-intro-shine"
-                d="M 552 384 Q 556 376 568 382 L 770 497 L 766 502 L 566 388 Q 556 383 552 390 Z"
-                fill="#FFFFFF"
-                fillOpacity="0.16"
+                fillOpacity="0.2"
               />
             </g>
           </svg>
         </div>
 
-        <div className="kv-intro-wordmark" aria-label="KinoVault">
+        <div className="kv-intro-wordmark tabular" aria-label="101">
           {WORDMARK.split('').map((letter, idx) => (
             <span
               key={`${letter}-${idx}`}
               className="kv-intro-letter"
-              style={{ animationDelay: `${420 + idx * 42}ms` }}
+              style={{ animationDelay: `${420 + idx * 75}ms` }}
             >
               {letter}
             </span>
@@ -158,6 +171,11 @@ export function WebIntroSplash({ onComplete }: WebIntroSplashProps) {
 
         <div className="kv-intro-bar-track">
           <span className="kv-intro-bar-fill" />
+        </div>
+
+        <div className="kv-intro-powered">
+          <span className="kv-intro-powered-label">Powered by</span>
+          <span className="kv-intro-powered-brand tabular">962</span>
         </div>
       </div>
 

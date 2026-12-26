@@ -927,7 +927,7 @@ export function App() {
       </div>
       <h2>Connect TMDB to start browsing</h2>
       <p>
-        KinoVault uses The Movie Database (TMDB) for posters, ratings, Top 10 charts, and TV episode guides. Add a free
+        101 uses The Movie Database (TMDB) for posters, ratings, Top 10 charts, and TV episode guides. Add a free
         API key in three quick steps:
       </p>
       <ol className="nf-setup-steps">
@@ -1019,9 +1019,9 @@ export function App() {
             type="button"
             className="nf-logo"
             onClick={() => handleTabChange('home')}
-            aria-label="KinoVault Home"
+            aria-label="101 Home"
           >
-            KINOVAULT
+            101
           </button>
 
           <nav className="nf-nav" aria-label="Main navigation">
@@ -1748,7 +1748,7 @@ export function App() {
 
       <footer className="nf-footer">
         <div className="nf-footer-inner">
-          <span className="nf-footer-brand">KINOVAULT</span>
+          <span className="nf-footer-brand">101</span>
           <span className="nf-footer-note">Powered by TMDB metadata</span>
         </div>
       </footer>

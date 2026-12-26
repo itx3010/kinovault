@@ -25,7 +25,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('KinoVault uncaught render error:', error, info.componentStack);
+    console.error('101 uncaught render error:', error, info.componentStack);
   }
 
   private handleReset = () => {
@@ -46,14 +46,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </div>
             <h1>Something went wrong</h1>
             <p>
-              KinoVault hit an unexpected snag while rendering this view. Your My List, watch history, and settings are
+              101 hit an unexpected snag while rendering this view. Your My List, watch history, and settings are
               safe.
             </p>
             {this.state.message ? <pre className="kv-error-detail">{this.state.message}</pre> : null}
             <div className="kv-error-actions">
               <button type="button" className="nf-play-btn" onClick={this.handleReload}>
                 <RefreshCw size={16} />
-                Reload KinoVault
+                Reload 101
               </button>
               <button type="button" className="nf-info-btn" onClick={this.handleReset}>
                 <RotateCcw size={16} />

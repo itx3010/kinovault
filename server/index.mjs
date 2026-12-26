@@ -77,7 +77,7 @@ async function readJsonBody(req, maxBytes = 8192) {
 function serveStaticFile(res, pathname) {
   if (!existsSync(DIST_DIR)) {
     sendJson(res, 200, {
-      name: 'KinoVault API',
+      name: '101 API',
       message: 'API server is running. Run npm run build to serve the production web app, or npm run dev for development.'
     });
     return;
@@ -261,6 +261,6 @@ if (isEntrypoint) {
   const port = Number(process.env.PORT || 3001);
   const server = createAppServer();
   server.listen(port, '127.0.0.1', () => {
-    console.log(`KinoVault server running at http://127.0.0.1:${port}`);
+    console.log(`101 server running at http://127.0.0.1:${port}`);
   });
 }

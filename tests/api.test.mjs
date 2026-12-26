@@ -23,7 +23,7 @@ describe('KinoVault live API verification', () => {
     const ct = res.headers.get('content-type') || '';
     assert.match(ct, /text\/html/);
     const html = await res.text();
-    assert.match(html, /KinoVault/);
+    assert.match(html, /<title>101<\/title>/);
   });
 
   it('reports healthy live providers without legacy watch provider', async () => {
