@@ -39,8 +39,14 @@ interface QualityLevelItem {
   label: string;
 }
 
+const CONNECT_TIMEOUT_MS = 9000;
+
 function buildProxyUrl(rawUrl: string): string {
   return `/api/live/proxy?url=${encodeURIComponent(rawUrl)}`;
+}
+
+function isDirectProgressiveMedia(url: string): boolean {
+  return /\.(mp4|webm|ogg|ogv)(\?|$)/i.test(url);
 }
 
 function channelMonogram(name: string): string {
@@ -62,6 +68,7 @@ export function LiveChannelModal({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const triedFeedsRef = useRef<Set<number>>(new Set([0]));
 
   const [streamIndex, setStreamIndex] = useState(0);
   const [useProxy, setUseProxy] = useState(false);
@@ -69,6 +76,7 @@ export function LiveChannelModal({
 
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
@@ -86,10 +94,12 @@ export function LiveChannelModal({
     : '';
 
   useEffect(() => {
+    triedFeedsRef.current = new Set([0]);
     setStreamIndex(0);
     setUseProxy(false);
     setRetryTick(0);
     setError(null);
+    setStatusNote(null);
     setBuffering(true);
     setPlaying(false);
     setLevels([]);
@@ -133,6 +143,8 @@ export function LiveChannelModal({
     if (!video || !playbackUrl) return;
 
     let disposed = false;
+    let connected = false;
+    let failed = false;
     setError(null);
     setBuffering(true);
     setLevels([]);
@@ -142,6 +154,55 @@ export function LiveChannelModal({
       hlsRef.current.destroy();
       hlsRef.current = null;
     }
+
+    const cleanupMedia = () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    };
+
+    const failStream = (msg: string, allowProxyFallback: boolean) => {
+      if (disposed || failed) return;
+      failed = true;
+      window.clearTimeout(connectWatchdog);
+      cleanupMedia();
+
+      if (allowProxyFallback && !isStaticMode && !useProxy) {
+        setStatusNote('Retrying via local relay...');
+        setUseProxy(true);
+        return;
+      }
+
+      if (channel.streams.length > 1) {
+        for (let idx = 0; idx < channel.streams.length; idx += 1) {
+          if (!triedFeedsRef.current.has(idx)) {
+            triedFeedsRef.current.add(idx);
+            setStatusNote(`Feed ${streamIndex + 1} unavailable — trying Feed ${idx + 1}...`);
+            setUseProxy(false);
+            setStreamIndex(idx);
+            return;
+          }
+        }
+      }
+
+      setStatusNote(null);
+      setBuffering(false);
+      setPlaying(false);
+      setError(msg);
+    };
+
+    const connectWatchdog = window.setTimeout(() => {
+      if (!connected && !disposed) {
+        failStream(
+          'Connection timed out. This public broadcast feed may be offline, geo-restricted, or blocking browser playback.',
+          true
+        );
+      }
+    }, CONNECT_TIMEOUT_MS);
 
     const startPlayback = () => {
       if (disposed) return;
@@ -154,26 +215,19 @@ export function LiveChannelModal({
       });
     };
 
-    const failStream = (msg: string, allowProxyFallback: boolean) => {
-      if (disposed) return;
-      if (allowProxyFallback && !isStaticMode && !useProxy) {
-        setUseProxy(true);
-        return;
-      }
-      setBuffering(false);
-      setPlaying(false);
-      setError(msg);
-    };
+    const useHlsEngine = Hls.isSupported() && !isDirectProgressiveMedia(activeStream?.url || '');
 
-    const isLikelyHls = /\.m3u8(\?|$)/i.test(activeStream?.url || '') || /\/api\/live\/proxy/i.test(playbackUrl);
-
-    if (Hls.isSupported() && isLikelyHls) {
+    if (useHlsEngine) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: true,
         backBufferLength: 30,
-        manifestLoadingTimeOut: 12000,
-        levelLoadingTimeOut: 12000
+        manifestLoadingTimeOut: 7500,
+        manifestLoadingMaxRetry: 1,
+        levelLoadingTimeOut: 7500,
+        levelLoadingMaxRetry: 1,
+        fragLoadingTimeOut: 8500,
+        fragLoadingMaxRetry: 1
       });
       hlsRef.current = hls;
 
@@ -195,11 +249,9 @@ export function LiveChannelModal({
           hls.recoverMediaError();
           return;
         }
-        hls.destroy();
-        if (hlsRef.current === hls) hlsRef.current = null;
         failStream(
           data.type === Hls.ErrorTypes.NETWORK_ERROR
-            ? 'This live feed could not be reached (it may be offline, geo-restricted, or blocking browser playback).'
+            ? 'This public feed could not be reached in the browser (offline, geo-restricted, or missing CORS headers).'
             : 'Unable to decode this live stream.',
           data.type === Hls.ErrorTypes.NETWORK_ERROR
         );
@@ -213,44 +265,50 @@ export function LiveChannelModal({
       startPlayback();
     }
 
+    const markConnected = () => {
+      if (disposed) return;
+      connected = true;
+      window.clearTimeout(connectWatchdog);
+      setStatusNote(null);
+      setBuffering(false);
+      setError(null);
+    };
+
     const onPlaying = () => {
-      if (!disposed) {
-        setPlaying(true);
-        setBuffering(false);
-        setError(null);
-      }
+      markConnected();
+      if (!disposed) setPlaying(true);
+    };
+    const onCanPlay = () => {
+      markConnected();
     };
     const onPause = () => {
       if (!disposed) setPlaying(false);
     };
     const onWaiting = () => {
-      if (!disposed) setBuffering(true);
+      if (!disposed && !failed) setBuffering(true);
     };
     const onVideoError = () => {
       if (hlsRef.current) return;
-      failStream('This channel stream failed to load. Try another feed or channel.', true);
+      failStream('This channel stream failed to load. Try another feed or switch to the next channel.', true);
     };
 
     video.addEventListener('playing', onPlaying);
+    video.addEventListener('canplay', onCanPlay);
     video.addEventListener('pause', onPause);
     video.addEventListener('waiting', onWaiting);
     video.addEventListener('error', onVideoError);
 
     return () => {
       disposed = true;
+      window.clearTimeout(connectWatchdog);
       video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('waiting', onWaiting);
       video.removeEventListener('error', onVideoError);
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
+      cleanupMedia();
     };
-  }, [playbackUrl, activeStream?.url, useProxy, retryTick]);
+  }, [playbackUrl, activeStream?.url, useProxy, retryTick, channel.streams.length, streamIndex]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -310,9 +368,19 @@ export function LiveChannelModal({
 
   const tryNextFeed = useCallback(() => {
     if (channel.streams.length <= 1) return;
+    const nextIdx = (streamIndex + 1) % channel.streams.length;
+    triedFeedsRef.current.add(nextIdx);
     setUseProxy(false);
-    setStreamIndex((prev) => (prev + 1) % channel.streams.length);
-  }, [channel.streams.length]);
+    setStatusNote(null);
+    setStreamIndex(nextIdx);
+  }, [channel.streams.length, streamIndex]);
+
+  const handleManualRetry = useCallback(() => {
+    triedFeedsRef.current = new Set([streamIndex]);
+    setUseProxy(false);
+    setStatusNote(null);
+    setRetryTick((v) => v + 1);
+  }, [streamIndex]);
 
   const pipSupported = typeof document !== 'undefined' && Boolean(document.pictureInPictureEnabled);
 
@@ -409,7 +477,7 @@ export function LiveChannelModal({
           {buffering && !error ? (
             <div className="live-stage-overlay" role="status" aria-label="Connecting to live stream">
               <Loader2 size={32} className="spin" />
-              <span>Connecting to {channel.name}...</span>
+              <span>{statusNote || `Connecting to ${channel.name}...`}</span>
             </div>
           ) : null}
 
@@ -419,11 +487,7 @@ export function LiveChannelModal({
               <h3>Stream unavailable</h3>
               <p>{error}</p>
               <div className="live-error-actions">
-                <button
-                  type="button"
-                  className="nf-play-btn"
-                  onClick={() => setRetryTick((v) => v + 1)}
-                >
+                <button type="button" className="nf-play-btn" onClick={handleManualRetry}>
                   <RefreshCw size={15} />
                   Retry
                 </button>
@@ -431,6 +495,12 @@ export function LiveChannelModal({
                   <button type="button" className="nf-info-btn" onClick={tryNextFeed}>
                     <SkipForward size={15} />
                     Try Feed {((streamIndex + 1) % channel.streams.length) + 1}
+                  </button>
+                ) : null}
+                {canNext && onNext ? (
+                  <button type="button" className="nf-info-btn" onClick={onNext}>
+                    <ChevronRight size={15} />
+                    Next Channel
                   </button>
                 ) : null}
                 {activeStream ? (
@@ -494,8 +564,11 @@ export function LiveChannelModal({
                   className="live-ctrl-select"
                   value={streamIndex}
                   onChange={(e) => {
+                    const idx = Number(e.target.value);
+                    triedFeedsRef.current.add(idx);
                     setUseProxy(false);
-                    setStreamIndex(Number(e.target.value));
+                    setStatusNote(null);
+                    setStreamIndex(idx);
                   }}
                 >
                   {channel.streams.map((src, idx) => (

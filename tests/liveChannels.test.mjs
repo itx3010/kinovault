@@ -42,6 +42,13 @@ describe('live channels catalog builder and query', () => {
     streams: [
       {
         channel: 'BBCNews.uk',
+        url: 'https://opaque.example.org/play.php?id=1',
+        quality: '1080p',
+        labels: [],
+        referrer: 'https://locked.example.org'
+      },
+      {
+        channel: 'BBCNews.uk',
         url: 'http://cdn.example.org/bbc/low.m3u8',
         quality: '480p',
         labels: []
@@ -94,11 +101,11 @@ describe('live channels catalog builder and query', () => {
     ]
   });
 
-  it('excludes NSFW channels, deduplicates streams, prefers HTTPS and higher quality, and retains standalone streams', () => {
+  it('excludes NSFW channels, deduplicates streams, prefers HTTPS direct HLS without header locks, and retains standalone streams', () => {
     assert.equal(sampleCatalog.total, 3);
     const bbc = sampleCatalog.channels.find((c) => c.id === 'BBCNews.uk');
     assert.ok(bbc);
-    assert.equal(bbc.streams.length, 2);
+    assert.equal(bbc.streams.length, 3);
     assert.equal(bbc.streams[0].url, 'https://cdn.example.org/bbc/hd.m3u8');
     assert.equal(bbc.logoUrl, 'https://img.example.org/bbc.png');
     assert.equal(bbc.countryName, 'United Kingdom');

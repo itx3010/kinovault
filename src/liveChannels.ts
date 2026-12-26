@@ -89,6 +89,20 @@ function isPenalizedLabel(labels: string[]): boolean {
   return labels.some((label) => /geo-blocked|not 24\/7/i.test(label));
 }
 
+function isDirectHlsUrl(url: string): boolean {
+  return /\.m3u8(\?|$)/i.test(url);
+}
+
+function streamBrowserScore(stream: LiveStreamSource): number {
+  let score = 0;
+  if (stream.https) score += 100;
+  if (!stream.userAgent && !stream.referrer) score += 60;
+  if (isDirectHlsUrl(stream.url)) score += 40;
+  if (!isPenalizedLabel(stream.labels)) score += 20;
+  score += Math.max(0, qualityScore(stream.quality));
+  return score;
+}
+
 function normalizeUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
@@ -233,12 +247,8 @@ function buildIndexedCatalog(
 
   for (const ch of grouped.values()) {
     ch.streams.sort((a, b) => {
-      if (a.https !== b.https) return a.https ? -1 : 1;
-      const aPen = isPenalizedLabel(a.labels) ? 1 : 0;
-      const bPen = isPenalizedLabel(b.labels) ? 1 : 0;
-      if (aPen !== bPen) return aPen - bPen;
-      const qDiff = qualityScore(b.quality) - qualityScore(a.quality);
-      if (qDiff !== 0) return qDiff;
+      const sDiff = streamBrowserScore(b) - streamBrowserScore(a);
+      if (sDiff !== 0) return sDiff;
       return a.url.localeCompare(b.url);
     });
     ch.quality = ch.streams.find((s) => s.quality)?.quality || null;
@@ -267,12 +277,12 @@ function buildIndexedCatalog(
   }
 
   indexed.sort((a, b) => {
-    if (a.hasHttps !== b.hasHttps) return a.hasHttps ? -1 : 1;
+    const aTop = a.streams[0] ? streamBrowserScore(a.streams[0]) : 0;
+    const bTop = b.streams[0] ? streamBrowserScore(b.streams[0]) : 0;
+    if (aTop !== bTop) return bTop - aTop;
     const aLogo = a.logoUrl ? 1 : 0;
     const bLogo = b.logoUrl ? 1 : 0;
     if (aLogo !== bLogo) return bLogo - aLogo;
-    const qDiff = qualityScore(b.quality) - qualityScore(a.quality);
-    if (qDiff !== 0) return qDiff;
     return a.name.localeCompare(b.name);
   });
 
