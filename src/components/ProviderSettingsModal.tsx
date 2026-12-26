@@ -20,8 +20,12 @@ import {
 import { getRuntimeModeLabel } from '../capacitor';
 import {
   clearWatchHistory,
+  hasSavedLiveProxyOverride,
+  loadLiveProxyUrl,
   loadPopupShield,
   loadPreferredServer,
+  normalizeLiveProxyUrl,
+  saveLiveProxyUrl,
   savePopupShield,
   savePreferredServer
 } from '../storage';
@@ -33,6 +37,7 @@ interface ProviderSettingsModalProps {
   onClose: () => void;
   onUpdated: (next: ProviderStatus) => void;
   onWatchHistoryCleared?: () => void;
+  onLiveProxyUpdated?: (nextUrl: string) => void;
 }
 
 export function ProviderSettingsModal({
@@ -40,7 +45,8 @@ export function ProviderSettingsModal({
   watchHistoryCount = 0,
   onClose,
   onUpdated,
-  onWatchHistoryCleared
+  onWatchHistoryCleared,
+  onLiveProxyUpdated
 }: ProviderSettingsModalProps) {
   const initialPlayer = isStaticMode
     ? loadStaticPlayerConfig()
@@ -55,6 +61,11 @@ export function ProviderSettingsModal({
   const [serversJson, setServersJson] = useState(initialPlayer.serversJson);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [playerSuccess, setPlayerSuccess] = useState<string | null>(null);
+
+  const [liveProxyInput, setLiveProxyInput] = useState(() => loadLiveProxyUrl());
+  const [liveProxySubmitting, setLiveProxySubmitting] = useState(false);
+  const [liveProxyError, setLiveProxyError] = useState<string | null>(null);
+  const [liveProxySuccess, setLiveProxySuccess] = useState<string | null>(null);
 
   const [availableServers, setAvailableServers] = useState<string[]>([]);
   const [preferredServer, setPreferredServer] = useState<string>(() => loadPreferredServer());
@@ -180,6 +191,76 @@ export function ProviderSettingsModal({
     setConfirmClearHistory(false);
     setHistoryClearedNotice(true);
     onWatchHistoryCleared?.();
+  };
+
+  const handleSaveLiveProxy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLiveProxyError(null);
+    setLiveProxySuccess(null);
+    const trimmed = liveProxyInput.trim();
+    if (!trimmed) {
+      const next = saveLiveProxyUrl('');
+      const effective = loadLiveProxyUrl();
+      setLiveProxyInput(effective);
+      onLiveProxyUpdated?.(effective);
+      setLiveProxySuccess(
+        effective
+          ? 'Cleared browser override. Using default build proxy URL.'
+          : next
+            ? 'Updated proxy URL.'
+            : 'Cleared Live TV Stream Proxy URL.'
+      );
+      return;
+    }
+
+    const normalized = normalizeLiveProxyUrl(trimmed);
+    if (!normalized) {
+      setLiveProxyError('Enter a valid https:// Cloudflare Worker URL (e.g. https://kinovault-live-proxy.name.workers.dev).');
+      return;
+    }
+
+    setLiveProxySubmitting(true);
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(`${normalized}/?health=1`, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(`Proxy health check failed (HTTP ${res.status}).`);
+        }
+      } finally {
+        window.clearTimeout(timer);
+      }
+
+      const saved = saveLiveProxyUrl(normalized);
+      setLiveProxyInput(saved);
+      onLiveProxyUpdated?.(saved);
+      setLiveProxySuccess('Live TV proxy verified and saved. HTTP & CORS-blocked channels will now relay through it.');
+    } catch (err) {
+      setLiveProxyError(
+        err instanceof Error
+          ? `${err.message} Verify the Worker is deployed and allows CORS.`
+          : 'Could not reach the proxy URL.'
+      );
+    } finally {
+      setLiveProxySubmitting(false);
+    }
+  };
+
+  const handleClearLiveProxy = () => {
+    setLiveProxyError(null);
+    setLiveProxySuccess(null);
+    saveLiveProxyUrl('');
+    const effective = loadLiveProxyUrl();
+    setLiveProxyInput(effective);
+    onLiveProxyUpdated?.(effective);
+    setLiveProxySuccess(
+      effective ? 'Removed browser override. Using build-configured proxy URL.' : 'Live TV Stream Proxy cleared.'
+    );
   };
 
   const serverChoices =
@@ -319,6 +400,55 @@ export function ProviderSettingsModal({
             </div>
           ) : null}
         </div>
+
+        <form onSubmit={handleSaveLiveProxy} className="field-group settings-divider">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <label htmlFor="live-proxy-input" className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Server size={14} />
+              Live TV Stream Proxy (Cloudflare Worker)
+            </label>
+            <span className={`status-badge${loadLiveProxyUrl() ? '' : ' warn'}`}>
+              <span className="live-dot" />
+              {loadLiveProxyUrl() ? 'Active' : 'Not set'}
+            </span>
+          </div>
+          <span className="field-help">
+            Deploy <code>cloudflare-worker/live-proxy.js</code> on Cloudflare Workers (free plan) and paste its{' '}
+            <code>https://...workers.dev</code> URL here to play HTTP and CORS-blocked public Live TV channels on GitHub Pages.
+          </span>
+          <input
+            id="live-proxy-input"
+            type="url"
+            value={liveProxyInput}
+            onChange={(e) => setLiveProxyInput(e.target.value)}
+            placeholder="https://kinovault-live-proxy.yourname.workers.dev"
+            className={`field-input${liveProxyError ? ' error' : ''}`}
+            autoComplete="off"
+          />
+          {liveProxyError ? <div className="field-error">{liveProxyError}</div> : null}
+          {liveProxySuccess ? (
+            <div className="field-success" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <CheckCircle2 size={14} />
+              {liveProxySuccess}
+            </div>
+          ) : null}
+          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+            <button type="submit" className="btn btn-primary" disabled={liveProxySubmitting || !liveProxyInput.trim()}>
+              {liveProxySubmitting ? <Loader2 size={15} className="spin" /> : null}
+              Verify &amp; Save Proxy
+            </button>
+            {hasSavedLiveProxyOverride() ? (
+              <button
+                type="button"
+                className="btn btn-danger-outline"
+                disabled={liveProxySubmitting}
+                onClick={handleClearLiveProxy}
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+        </form>
 
         <form onSubmit={handleSave} className="field-group settings-divider">
           <label htmlFor="tmdb-key-input" className="field-label">

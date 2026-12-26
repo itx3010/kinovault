@@ -1,0 +1,3 @@
+name = "kinovault-live-proxy"
+main = "live-proxy.js"
+compatibility_date = "2025-01-01"

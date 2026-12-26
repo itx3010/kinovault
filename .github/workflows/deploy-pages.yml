@@ -32,6 +32,7 @@ jobs:
         env:
           VITE_STATIC_MODE: 'true'
           VITE_TMDB_API_KEY: ${{ secrets.VITE_TMDB_API_KEY }}
+          VITE_LIVE_PROXY_URL: ${{ secrets.VITE_LIVE_PROXY_URL }}
         run: npm run build
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

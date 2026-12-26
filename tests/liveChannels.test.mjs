@@ -7,6 +7,10 @@ import {
   rewriteM3u8Playlist
 } from '../server/liveChannels.mjs';
 import { createAppServer } from '../server/index.mjs';
+import worker, {
+  isSafeUpstreamUrl as workerIsSafeUrl,
+  rewriteM3u8Playlist as workerRewriteM3u8
+} from '../cloudflare-worker/live-proxy.js';
 
 describe('live channels catalog builder and query', () => {
   const sampleCatalog = buildLiveChannelCatalog({
@@ -169,5 +173,41 @@ describe('live stream proxy safety and m3u8 rewriting', () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe('Cloudflare Worker live stream proxy', () => {
+  it('responds to ?health=1 and OPTIONS preflight with CORS headers', async () => {
+    const preflight = await worker.fetch(new Request('https://kinovault-live-proxy.workers.dev/', { method: 'OPTIONS' }));
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+
+    const health = await worker.fetch(new Request('https://kinovault-live-proxy.workers.dev/?health=1'));
+    assert.equal(health.status, 200);
+    assert.equal(health.headers.get('access-control-allow-origin'), '*');
+    const payload = await health.json();
+    assert.equal(payload.ok, true);
+    assert.equal(payload.service, 'kinovault-live-proxy');
+  });
+
+  it('rejects private/loopback URLs and rewrites HLS manifests to worker origin', async () => {
+    assert.equal(workerIsSafeUrl('http://127.0.0.1/internal.m3u8'), false);
+    assert.equal(workerIsSafeUrl('http://169.254.169.254/latest/meta-data'), false);
+    assert.equal(workerIsSafeUrl('http://23.237.104.106:8080/USA_NBA/index.m3u8'), true);
+
+    const blocked = await worker.fetch(
+      new Request('https://kinovault-live-proxy.workers.dev/?url=' + encodeURIComponent('http://127.0.0.1:8080/x.m3u8'))
+    );
+    assert.equal(blocked.status, 400);
+
+    const rewritten = workerRewriteM3u8(
+      '#EXTM3U\n#EXTINF:6,\nchunk_1.ts',
+      'http://23.237.104.106:8080/USA_NBA/index.m3u8',
+      'https://kinovault-live-proxy.workers.dev'
+    );
+    assert.match(
+      rewritten,
+      /https:\/\/kinovault-live-proxy\.workers\.dev\/\?url=http%3A%2F%2F23\.237\.104\.106%3A8080%2FUSA_NBA%2Fchunk_1\.ts/
+    );
   });
 });

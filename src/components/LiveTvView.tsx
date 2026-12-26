@@ -6,17 +6,20 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Server,
   ShieldCheck,
   Shuffle,
   Star,
   Tv,
   X
 } from 'lucide-react';
-import { clearLiveChannelsCache, fetchLiveChannels } from '../api';
+import { clearLiveChannelsCache, fetchLiveChannels, isStaticMode } from '../api';
 import type { LiveCategorySummary, LiveChannel, LiveCountrySummary } from '../types';
 
 interface LiveTvViewProps {
   favoriteIds: Set<string>;
+  liveProxyUrl: string;
+  onOpenSettings: () => void;
   onToggleFavorite: (channel: LiveChannel) => void;
   onSelectChannel: (channel: LiveChannel, channelList: LiveChannel[]) => void;
 }
@@ -130,15 +133,28 @@ const LiveChannelCard = memo(function LiveChannelCard({
   );
 });
 
-export function LiveTvView({ favoriteIds, onToggleFavorite, onSelectChannel }: LiveTvViewProps) {
+export function LiveTvView({
+  favoriteIds,
+  liveProxyUrl,
+  onOpenSettings,
+  onToggleFavorite,
+  onSelectChannel
+}: LiveTvViewProps) {
+  const hasProxy = Boolean(liveProxyUrl) || !isStaticMode;
   const [queryInput, setQueryInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [category, setCategory] = useState('');
   const [country, setCountry] = useState('');
   const [httpsOnly, setHttpsOnly] = useState(() =>
-    typeof window !== 'undefined' ? window.location.protocol === 'https:' : false
+    typeof window !== 'undefined' ? window.location.protocol === 'https:' && !hasProxy : false
   );
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+
+  useEffect(() => {
+    if (liveProxyUrl) {
+      setHttpsOnly(false);
+    }
+  }, [liveProxyUrl]);
 
   const [channels, setChannels] = useState<LiveChannel[]>([]);
   const [categories, setCategories] = useState<LiveCategorySummary[]>([]);
@@ -298,6 +314,22 @@ export function LiveTvView({ favoriteIds, onToggleFavorite, onSelectChannel }: L
             <ShieldCheck size={14} />
             <span>HTTPS Only</span>
           </button>
+
+          {isStaticMode ? (
+            <button
+              type="button"
+              className={`live-toggle-pill${liveProxyUrl ? ' active' : ''}`}
+              title={
+                liveProxyUrl
+                  ? `Cloudflare Worker relay active: ${liveProxyUrl}`
+                  : 'Configure a Cloudflare Worker stream proxy to play HTTP & CORS-blocked feeds'
+              }
+              onClick={onOpenSettings}
+            >
+              <Server size={14} />
+              <span>{liveProxyUrl ? 'Proxy Active' : 'Setup Proxy'}</span>
+            </button>
+          ) : null}
 
           <button
             type="button"

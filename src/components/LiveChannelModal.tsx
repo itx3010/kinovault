@@ -21,15 +21,18 @@ import {
 } from 'lucide-react';
 import { isStaticMode } from '../api';
 import { enterImmersiveFullscreen, exitImmersiveFullscreen, isFullscreenActive } from '../capacitor';
+import { buildLiveProxiedUrl } from '../storage';
 import type { LiveChannel } from '../types';
 
 interface LiveChannelModalProps {
   channel: LiveChannel;
   favorite: boolean;
+  liveProxyUrl?: string;
   canPrev?: boolean;
   canNext?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
+  onOpenSettings?: () => void;
   onToggleFavorite: (channel: LiveChannel) => void;
   onClose: () => void;
 }
@@ -40,10 +43,6 @@ interface QualityLevelItem {
 }
 
 const CONNECT_TIMEOUT_MS = 9000;
-
-function buildProxyUrl(rawUrl: string): string {
-  return `/api/live/proxy?url=${encodeURIComponent(rawUrl)}`;
-}
 
 function isDirectProgressiveMedia(url: string): boolean {
   return /\.(mp4|webm|ogg|ogv)(\?|$)/i.test(url);
@@ -58,10 +57,12 @@ function channelMonogram(name: string): string {
 export function LiveChannelModal({
   channel,
   favorite,
+  liveProxyUrl = '',
   canPrev = false,
   canNext = false,
   onPrev,
   onNext,
+  onOpenSettings,
   onToggleFavorite,
   onClose
 }: LiveChannelModalProps) {
@@ -87,11 +88,11 @@ export function LiveChannelModal({
   const [selectedLevel, setSelectedLevel] = useState(-1);
 
   const activeStream = channel.streams[streamIndex] || channel.streams[0] || null;
-  const playbackUrl = activeStream
-    ? !isStaticMode && useProxy
-      ? buildProxyUrl(activeStream.url)
-      : activeStream.url
-    : '';
+  const proxiedUrl = activeStream ? buildLiveProxiedUrl(activeStream.url, liveProxyUrl, isStaticMode) : null;
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const requiresProxyForMixedContent = Boolean(activeStream && isHttpsPage && !activeStream.https);
+  const effectiveUseProxy = Boolean(proxiedUrl && (useProxy || requiresProxyForMixedContent));
+  const playbackUrl = activeStream ? (effectiveUseProxy && proxiedUrl ? proxiedUrl : activeStream.url) : '';
 
   useEffect(() => {
     triedFeedsRef.current = new Set([0]);
@@ -171,8 +172,8 @@ export function LiveChannelModal({
       window.clearTimeout(connectWatchdog);
       cleanupMedia();
 
-      if (allowProxyFallback && !isStaticMode && !useProxy) {
-        setStatusNote('Retrying via local relay...');
+      if (allowProxyFallback && proxiedUrl && !effectiveUseProxy) {
+        setStatusNote(liveProxyUrl ? 'Retrying via stream proxy...' : 'Retrying via local relay...');
         setUseProxy(true);
         return;
       }
@@ -194,6 +195,16 @@ export function LiveChannelModal({
       setPlaying(false);
       setError(msg);
     };
+
+    if (requiresProxyForMixedContent && !proxiedUrl) {
+      failStream(
+        'This feed uses plain HTTP, which browsers block on HTTPS pages. Configure a Cloudflare Worker Stream Proxy in Settings to play HTTP feeds.',
+        false
+      );
+      return () => {
+        disposed = true;
+      };
+    }
 
     const connectWatchdog = window.setTimeout(() => {
       if (!connected && !disposed) {
@@ -308,7 +319,17 @@ export function LiveChannelModal({
       video.removeEventListener('error', onVideoError);
       cleanupMedia();
     };
-  }, [playbackUrl, activeStream?.url, useProxy, retryTick, channel.streams.length, streamIndex]);
+  }, [
+    playbackUrl,
+    activeStream?.url,
+    proxiedUrl,
+    effectiveUseProxy,
+    requiresProxyForMixedContent,
+    liveProxyUrl,
+    retryTick,
+    channel.streams.length,
+    streamIndex
+  ]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -414,7 +435,9 @@ export function LiveChannelModal({
                 {activeStream?.quality ? (
                   <span className="live-meta-chip tabular">{activeStream.quality}</span>
                 ) : null}
-                {useProxy && !isStaticMode ? <span className="live-meta-chip">Relay</span> : null}
+                {effectiveUseProxy ? (
+                  <span className="live-meta-chip">{liveProxyUrl ? 'Proxy' : 'Relay'}</span>
+                ) : null}
               </div>
               <div className="live-modal-sub">
                 <span>{channel.countryName}</span>
@@ -501,6 +524,18 @@ export function LiveChannelModal({
                   <button type="button" className="nf-info-btn" onClick={onNext}>
                     <ChevronRight size={15} />
                     Next Channel
+                  </button>
+                ) : null}
+                {isStaticMode && !liveProxyUrl && onOpenSettings ? (
+                  <button
+                    type="button"
+                    className="nf-ghost-btn"
+                    onClick={() => {
+                      onClose();
+                      onOpenSettings();
+                    }}
+                  >
+                    Configure Proxy
                   </button>
                 ) : null}
                 {activeStream ? (

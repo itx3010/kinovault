@@ -41,6 +41,7 @@ import {
   addRecentSearch,
   clearRecentSearches,
   loadFavoriteLiveChannels,
+  loadLiveProxyUrl,
   loadProgressMap,
   loadRecentSearches,
   loadWatchlist,
@@ -259,6 +260,7 @@ export function App() {
 
   const [watchlist, setWatchlist] = useState<MovieSummary[]>(() => loadWatchlist());
   const [favoriteLiveIds, setFavoriteLiveIds] = useState<string[]>(() => loadFavoriteLiveChannels());
+  const [liveProxyUrl, setLiveProxyUrl] = useState<string>(() => loadLiveProxyUrl());
   const [activeLiveChannel, setActiveLiveChannel] = useState<LiveChannel | null>(null);
   const [activeLiveList, setActiveLiveList] = useState<LiveChannel[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, WatchProgress>>(() => loadProgressMap());
@@ -365,6 +367,8 @@ export function App() {
         setRecentSearches(loadRecentSearches());
       } else if (e.key === 'kinovault:live_favorites') {
         setFavoriteLiveIds(loadFavoriteLiveChannels());
+      } else if (e.key === 'kinovault:live_proxy_url') {
+        setLiveProxyUrl(loadLiveProxyUrl());
       }
     };
     window.addEventListener('storage', onStorage);
@@ -1255,6 +1259,8 @@ export function App() {
         ) : tab === 'live' ? (
           <LiveTvView
             favoriteIds={favoriteLiveSet}
+            liveProxyUrl={liveProxyUrl}
+            onOpenSettings={() => setSettingsOpen(true)}
             onToggleFavorite={toggleFavoriteLiveChannel}
             onSelectChannel={handleSelectLiveChannel}
           />
@@ -1784,6 +1790,7 @@ export function App() {
           <LazyLiveChannelModal
             channel={activeLiveChannel}
             favorite={favoriteLiveSet.has(activeLiveChannel.id)}
+            liveProxyUrl={liveProxyUrl}
             canPrev={activeLiveIndex > 0}
             canNext={activeLiveIndex >= 0 && activeLiveIndex < activeLiveList.length - 1}
             onPrev={() => {
@@ -1796,6 +1803,7 @@ export function App() {
                 setActiveLiveChannel(activeLiveList[activeLiveIndex + 1]);
               }
             }}
+            onOpenSettings={() => setSettingsOpen(true)}
             onToggleFavorite={toggleFavoriteLiveChannel}
             onClose={() => setActiveLiveChannel(null)}
           />
@@ -1809,6 +1817,10 @@ export function App() {
             watchHistoryCount={Object.keys(progressMap).length}
             onClose={() => setSettingsOpen(false)}
             onWatchHistoryCleared={() => setProgressMap({})}
+            onLiveProxyUpdated={(nextUrl) => {
+              setLiveProxyUrl(nextUrl);
+              showToast(nextUrl ? 'Live TV proxy enabled' : 'Live TV proxy cleared');
+            }}
             onUpdated={(next) => {
               setProviderStatus(next);
               rowsCacheRef.current.clear();

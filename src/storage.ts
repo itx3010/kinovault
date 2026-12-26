@@ -649,6 +649,74 @@ export function syncTop10RankChanges(
 }
 
 const LIVE_FAVORITES_KEY = 'kinovault:live_favorites';
+const LIVE_PROXY_URL_KEY = 'kinovault:live_proxy_url';
+
+export function normalizeLiveProxyUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function loadLiveProxyUrl(storage: StorageLike | null = defaultStorage()): string {
+  if (storage) {
+    try {
+      const saved = normalizeLiveProxyUrl(storage.getItem(LIVE_PROXY_URL_KEY) || '');
+      if (saved) return saved;
+    } catch {
+      undefined;
+    }
+  }
+  const envUrl =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? String(import.meta.env.VITE_LIVE_PROXY_URL || '')
+      : '';
+  return normalizeLiveProxyUrl(envUrl);
+}
+
+export function hasSavedLiveProxyOverride(storage: StorageLike | null = defaultStorage()): boolean {
+  if (!storage) return false;
+  try {
+    return Boolean(normalizeLiveProxyUrl(storage.getItem(LIVE_PROXY_URL_KEY) || ''));
+  } catch {
+    return false;
+  }
+}
+
+export function saveLiveProxyUrl(
+  rawUrl: string,
+  storage: StorageLike | null = defaultStorage()
+): string {
+  const clean = normalizeLiveProxyUrl(rawUrl);
+  if (rawUrl.trim() && !clean) {
+    throw new Error('Enter a valid http:// or https:// Cloudflare Worker URL.');
+  }
+  if (storage) {
+    try {
+      if (clean) storage.setItem(LIVE_PROXY_URL_KEY, clean);
+      else storage.removeItem(LIVE_PROXY_URL_KEY);
+    } catch {
+      return clean;
+    }
+  }
+  return clean;
+}
+
+export function buildLiveProxiedUrl(streamUrl: string, customProxyUrl: string, isStatic: boolean): string | null {
+  const cleanProxy = normalizeLiveProxyUrl(customProxyUrl);
+  if (cleanProxy) {
+    return `${cleanProxy}/?url=${encodeURIComponent(streamUrl)}`;
+  }
+  if (!isStatic) {
+    return `/api/live/proxy?url=${encodeURIComponent(streamUrl)}`;
+  }
+  return null;
+}
 
 export function loadFavoriteLiveChannels(storage: StorageLike | null = defaultStorage()): string[] {
   if (!storage) return [];
