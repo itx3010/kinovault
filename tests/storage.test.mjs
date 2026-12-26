@@ -2,12 +2,15 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addRecentSearch,
+  clearRecentLiveChannels,
   clearRecentSearches,
   clearWatchHistory,
   loadPreferredServer,
+  loadRecentLiveChannels,
   loadRecentSearches,
   loadSavedServerForTitle,
   loadWatchlist,
+  recordRecentLiveChannel,
   removeRecentSearch,
   savePreferredServer,
   saveServerForTitle,
@@ -147,5 +150,40 @@ describe('Per-title and preferred server memory', () => {
 
     savePreferredServer('', storage);
     assert.equal(loadPreferredServer(storage), '');
+  });
+});
+
+describe('Recent live TV channels storage', () => {
+  it('records, deduplicates, caps at 12, and clears recent live channels', () => {
+    const storage = createMemoryStorage();
+    const makeChannel = (idx) => ({
+      id: `ch-${idx}`,
+      name: `Channel ${idx}`,
+      country: 'US',
+      countryName: 'United States',
+      categories: ['news'],
+      logoUrl: null,
+      network: 'Pluto TV',
+      website: null,
+      streams: [{ url: `https://example.com/${idx}.m3u8`, quality: '1080p', title: null, labels: [], https: true, referrer: null, userAgent: null }],
+      quality: '1080p',
+      hasHttps: true
+    });
+
+    assert.deepEqual(loadRecentLiveChannels(storage), []);
+    for (let i = 1; i <= 14; i += 1) {
+      recordRecentLiveChannel(makeChannel(i), storage);
+    }
+    const list = loadRecentLiveChannels(storage);
+    assert.equal(list.length, 12);
+    assert.equal(list[0].id, 'ch-14');
+
+    recordRecentLiveChannel(makeChannel(10), storage);
+    const bumped = loadRecentLiveChannels(storage);
+    assert.equal(bumped.length, 12);
+    assert.equal(bumped[0].id, 'ch-10');
+
+    clearRecentLiveChannels(storage);
+    assert.deepEqual(loadRecentLiveChannels(storage), []);
   });
 });

@@ -39,13 +39,16 @@ import { WebIntroSplash } from './components/WebIntroSplash';
 import { isWebsiteRuntime } from './runtime';
 import {
   addRecentSearch,
+  clearRecentLiveChannels,
   clearRecentSearches,
   loadFavoriteLiveChannels,
   loadLiveProxyUrl,
   loadProgressMap,
+  loadRecentLiveChannels,
   loadRecentSearches,
   loadWatchlist,
   movieKey,
+  recordRecentLiveChannel,
   recordWatchOpen,
   removeProgressEntry,
   removeRecentSearch,
@@ -260,6 +263,7 @@ export function App() {
 
   const [watchlist, setWatchlist] = useState<MovieSummary[]>(() => loadWatchlist());
   const [favoriteLiveIds, setFavoriteLiveIds] = useState<string[]>(() => loadFavoriteLiveChannels());
+  const [recentLiveChannels, setRecentLiveChannels] = useState<LiveChannel[]>(() => loadRecentLiveChannels());
   const [liveProxyUrl, setLiveProxyUrl] = useState<string>(() => loadLiveProxyUrl());
   const [activeLiveChannel, setActiveLiveChannel] = useState<LiveChannel | null>(null);
   const [activeLiveList, setActiveLiveList] = useState<LiveChannel[]>([]);
@@ -428,7 +432,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (selectedMovie || activeLiveChannel || settingsOpen) return;
+      if (selectedMovie || activeLiveChannel || settingsOpen || tab === 'live') return;
       const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
       if (e.key === '/' && (!activeTag || !['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag))) {
         e.preventDefault();
@@ -442,7 +446,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedMovie, activeLiveChannel, settingsOpen, searchOpen, searchInput]);
+  }, [selectedMovie, activeLiveChannel, settingsOpen, searchOpen, searchInput, tab]);
 
   useEffect(() => {
     return registerAndroidBackHandler(() => {
@@ -618,6 +622,17 @@ export function App() {
   const handleSelectLiveChannel = useCallback((channel: LiveChannel, list: LiveChannel[]) => {
     setActiveLiveList(list);
     setActiveLiveChannel(channel);
+    setRecentLiveChannels(recordRecentLiveChannel(channel));
+  }, []);
+
+  const handleJumpLiveChannel = useCallback((channel: LiveChannel) => {
+    setActiveLiveChannel(channel);
+    setRecentLiveChannels(recordRecentLiveChannel(channel));
+  }, []);
+
+  const handleClearRecentLive = useCallback(() => {
+    clearRecentLiveChannels();
+    setRecentLiveChannels([]);
   }, []);
 
   const activeLiveIndex = useMemo(() => {
@@ -1259,8 +1274,11 @@ export function App() {
         ) : tab === 'live' ? (
           <LiveTvView
             favoriteIds={favoriteLiveSet}
+            recentChannels={recentLiveChannels}
+            activeChannelId={activeLiveChannel?.id || null}
             liveProxyUrl={liveProxyUrl}
             onOpenSettings={() => setSettingsOpen(true)}
+            onClearRecent={handleClearRecentLive}
             onToggleFavorite={toggleFavoriteLiveChannel}
             onSelectChannel={handleSelectLiveChannel}
           />
@@ -1789,20 +1807,23 @@ export function App() {
         <Suspense fallback={<ModalFallback />}>
           <LazyLiveChannelModal
             channel={activeLiveChannel}
+            channelList={activeLiveList}
+            favoriteIds={favoriteLiveSet}
             favorite={favoriteLiveSet.has(activeLiveChannel.id)}
             liveProxyUrl={liveProxyUrl}
             canPrev={activeLiveIndex > 0}
             canNext={activeLiveIndex >= 0 && activeLiveIndex < activeLiveList.length - 1}
             onPrev={() => {
               if (activeLiveIndex > 0) {
-                setActiveLiveChannel(activeLiveList[activeLiveIndex - 1]);
+                handleJumpLiveChannel(activeLiveList[activeLiveIndex - 1]);
               }
             }}
             onNext={() => {
               if (activeLiveIndex >= 0 && activeLiveIndex < activeLiveList.length - 1) {
-                setActiveLiveChannel(activeLiveList[activeLiveIndex + 1]);
+                handleJumpLiveChannel(activeLiveList[activeLiveIndex + 1]);
               }
             }}
+            onSelectChannel={handleJumpLiveChannel}
             onOpenSettings={() => setSettingsOpen(true)}
             onToggleFavorite={toggleFavoriteLiveChannel}
             onClose={() => setActiveLiveChannel(null)}

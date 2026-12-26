@@ -1,4 +1,4 @@
-import type { MediaType, MovieSummary, Top10Range, WatchProgress } from './types';
+import type { LiveChannel, MediaType, MovieSummary, Top10Range, WatchProgress } from './types';
 
 const THEME_KEY = 'kinovault:theme';
 const WATCHLIST_KEY = 'kinovault:watchlist';
@@ -649,7 +649,9 @@ export function syncTop10RankChanges(
 }
 
 const LIVE_FAVORITES_KEY = 'kinovault:live_favorites';
+const LIVE_RECENT_KEY = 'kinovault:live_recent';
 const LIVE_PROXY_URL_KEY = 'kinovault:live_proxy_url';
+const MAX_RECENT_LIVE_CHANNELS = 12;
 
 export function normalizeLiveProxyUrl(raw: string): string {
   const trimmed = String(raw || '').trim();
@@ -745,6 +747,68 @@ export function saveFavoriteLiveChannels(
   try {
     const clean = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0)));
     storage.setItem(LIVE_FAVORITES_KEY, JSON.stringify(clean));
+  } catch {
+    return;
+  }
+}
+
+export function loadRecentLiveChannels(storage: StorageLike | null = defaultStorage()): LiveChannel[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(LIVE_RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is LiveChannel =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof item.id === 'string' &&
+          typeof item.name === 'string' &&
+          Array.isArray(item.streams) &&
+          item.streams.length > 0
+      )
+      .slice(0, MAX_RECENT_LIVE_CHANNELS);
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentLiveChannels(
+  channels: LiveChannel[],
+  storage: StorageLike | null = defaultStorage()
+): void {
+  if (!storage) return;
+  try {
+    const seen = new Set<string>();
+    const clean: LiveChannel[] = [];
+    for (const ch of channels) {
+      if (!ch || !ch.id || seen.has(ch.id) || !Array.isArray(ch.streams) || ch.streams.length === 0) continue;
+      seen.add(ch.id);
+      clean.push(ch);
+      if (clean.length >= MAX_RECENT_LIVE_CHANNELS) break;
+    }
+    storage.setItem(LIVE_RECENT_KEY, JSON.stringify(clean));
+  } catch {
+    return;
+  }
+}
+
+export function recordRecentLiveChannel(
+  channel: LiveChannel,
+  storage: StorageLike | null = defaultStorage()
+): LiveChannel[] {
+  const existing = loadRecentLiveChannels(storage).filter((item) => item.id !== channel.id);
+  const next = [channel, ...existing].slice(0, MAX_RECENT_LIVE_CHANNELS);
+  saveRecentLiveChannels(next, storage);
+  return next;
+}
+
+export function clearRecentLiveChannels(storage: StorageLike | null = defaultStorage()): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(LIVE_RECENT_KEY);
   } catch {
     return;
   }
