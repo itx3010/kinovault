@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  buildCountryCodeLookup,
   buildLiveChannelCatalog,
+  EXTRA_PLAYLIST_SOURCES,
   isSafeUpstreamUrl,
+  parseM3uPlaylist,
   queryLiveChannels,
   rewriteM3u8Playlist
 } from '../server/liveChannels.mjs';
@@ -209,5 +212,44 @@ describe('Cloudflare Worker live stream proxy', () => {
       rewritten,
       /https:\/\/kinovault-live-proxy\.workers\.dev\/\?url=http%3A%2F%2F23\.237\.104\.106%3A8080%2FUSA_NBA%2Fchunk_1\.ts/
     );
+  });
+});
+
+describe('extra M3U playlist sources', () => {
+  it('registers every FAST and Free-TV source', () => {
+    const ids = EXTRA_PLAYLIST_SOURCES.map((s) => s.id);
+    for (const id of ['free-tv', 'pluto-tv', 'samsung-tv-plus', 'plex', 'roku', 'tubi']) {
+      assert.ok(ids.includes(id), id);
+    }
+  });
+
+  it('parses EXTINF entries, maps countries, merges duplicate names, and drops YouTube/Twitch links', () => {
+    const lookup = buildCountryCodeLookup([{ code: 'GB', name: 'United Kingdom' }]);
+    const playlist = [
+      '#EXTM3U',
+      '#EXTINF:-1 tvg-logo="https://img.example.com/a.png" group-title="United Kingdom",Alpha TV \u24BC',
+      'https://cdn.example.com/alpha/index.m3u8',
+      '#EXTINF:-1 tvg-country="US" group-title="Movies",Alpha TV',
+      'https://cdn2.example.com/alpha.m3u8',
+      '#EXTINF:-1 group-title="News, World",Beta News',
+      'https://www.youtube.com/watch?v=abc',
+      '#EXTINF:-1 group-title="Sports",Gamma Sports',
+      'https://cdn.example.com/gamma.m3u8'
+    ].join('\n');
+    const parsed = parseM3uPlaylist(playlist, { id: 'pluto-tv', name: 'Pluto TV' }, lookup);
+    assert.equal(parsed.channels.length, 2);
+    assert.equal(parsed.streams.length, 3);
+    const alpha = parsed.channels.find((c) => c.id === 'pluto-tv:alpha-tv');
+    assert.equal(alpha.name, 'Alpha TV');
+    assert.equal(alpha.country, 'GB');
+    assert.deepEqual(alpha.categories, ['pluto-tv']);
+    assert.deepEqual(parsed.streams[0].labels, ['Geo-blocked']);
+    assert.ok(parsed.categories.some((c) => c.id === 'sports' && c.name === 'Sports'));
+
+    const catalog = buildLiveChannelCatalog({ ...parsed, countries: [{ code: 'GB', name: 'United Kingdom' }] });
+    const merged = catalog.channels.find((c) => c.id === 'pluto-tv:alpha-tv');
+    assert.equal(merged.streams.length, 2);
+    assert.equal(merged.logoUrl, 'https://img.example.com/a.png');
+    assert.ok(catalog.categories.some((c) => c.id === 'pluto-tv' && c.name === 'Pluto TV'));
   });
 });

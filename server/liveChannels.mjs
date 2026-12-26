@@ -289,7 +289,7 @@ export function buildLiveChannelCatalog({
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
   return {
-    provider: 'iptv-org Open Live TV',
+    provider: 'iptv-org + Free-TV + Pluto TV + Samsung TV Plus + Plex + Roku + Tubi',
     total: list.length,
     channels: list,
     categories: categoryList,
@@ -366,6 +366,179 @@ export function queryLiveChannels(catalog, options = {}) {
   };
 }
 
+const FAST_PLAYLIST_BASE = 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists';
+
+export const EXTRA_PLAYLIST_SOURCES = [
+  { id: 'free-tv', name: 'Free-TV', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8' },
+  { id: 'pluto-tv', name: 'Pluto TV', url: `${FAST_PLAYLIST_BASE}/plutotv_all.m3u` },
+  { id: 'samsung-tv-plus', name: 'Samsung TV Plus', url: `${FAST_PLAYLIST_BASE}/samsungtvplus_all.m3u` },
+  { id: 'plex', name: 'Plex Live TV', url: `${FAST_PLAYLIST_BASE}/plex_all.m3u` },
+  { id: 'roku', name: 'The Roku Channel', url: `${FAST_PLAYLIST_BASE}/roku_all.m3u` },
+  { id: 'tubi', name: 'Tubi Live', url: `${FAST_PLAYLIST_BASE}/tubi_all.m3u` }
+];
+
+const UNPLAYABLE_HOST_PATTERN = /(^|\.)(youtube\.com|youtu\.be|twitch\.tv|dailymotion\.com|facebook\.com)$/i;
+const CIRCLED_MARKER_PATTERN = /[\u24B6-\u24E9]/g;
+const GEO_BLOCKED_MARKER = '\u24BC';
+
+function slugify(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
+function parseExtinfAttributes(line) {
+  const attrs = {};
+  const attrPattern = /([a-z0-9-]+)="([^"]*)"/gi;
+  let match;
+  while ((match = attrPattern.exec(line)) !== null) {
+    attrs[match[1].toLowerCase()] = match[2].trim();
+  }
+  return attrs;
+}
+
+function extinfDisplayName(line) {
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (ch === ',' && !inQuotes) return line.slice(i + 1).trim();
+  }
+  return '';
+}
+
+function isPlayableExtraUrl(url) {
+  try {
+    return !UNPLAYABLE_HOST_PATTERN.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function parseM3uPlaylist(text, source, countryCodeByName = new Map()) {
+  const channels = [];
+  const streams = [];
+  const logos = [];
+  const categories = [{ id: source.id, name: source.name }];
+  const seenChannels = new Set();
+  const seenCategories = new Set([source.id]);
+  const lines = String(text || '').split(/\r?\n/);
+  let pending = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      pending = { attrs: parseExtinfAttributes(line), title: extinfDisplayName(line) };
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    if (!pending) continue;
+
+    const entry = pending;
+    pending = null;
+    const url = normalizeUrl(line);
+    if (!url || !isPlayableExtraUrl(url)) continue;
+
+    const rawTitle = entry.title || entry.attrs['tvg-name'] || '';
+    const geoBlocked = rawTitle.includes(GEO_BLOCKED_MARKER);
+    const name = rawTitle.replace(CIRCLED_MARKER_PATTERN, '').replace(/\s+/g, ' ').trim();
+    const nameSlug = slugify(name);
+    if (!name || !nameSlug) continue;
+
+    const group = entry.attrs['group-title'] || '';
+    const tvgCountry = (entry.attrs['tvg-country'] || '').split(/[;,]/)[0].trim().toUpperCase();
+    const groupCountry = countryCodeByName.get(group.toLowerCase()) || '';
+    const country = /^[A-Z]{2}$/.test(tvgCountry) ? tvgCountry : groupCountry;
+
+    const channelCategories = [source.id];
+    if (group && !groupCountry && !(tvgCountry && group.toLowerCase() === tvgCountry.toLowerCase())) {
+      const groupSlug = slugify(group);
+      if (groupSlug && groupSlug !== source.id) {
+        channelCategories.push(groupSlug);
+        if (!seenCategories.has(groupSlug)) {
+          seenCategories.add(groupSlug);
+          categories.push({ id: groupSlug, name: group });
+        }
+      }
+    }
+
+    const channelId = `${source.id}:${nameSlug}`;
+    if (!seenChannels.has(channelId)) {
+      seenChannels.add(channelId);
+      channels.push({
+        id: channelId,
+        name,
+        alt_names: [source.name],
+        network: source.name,
+        country: country || null,
+        categories: channelCategories,
+        is_nsfw: false,
+        website: null
+      });
+      const logoUrl = normalizeUrl(entry.attrs['tvg-logo']);
+      if (logoUrl) logos.push({ channel: channelId, in_use: true, url: logoUrl });
+    }
+
+    streams.push({
+      channel: channelId,
+      title: name,
+      url,
+      quality: null,
+      labels: geoBlocked ? ['Geo-blocked'] : [],
+      referrer: null,
+      user_agent: null
+    });
+  }
+
+  return { channels, streams, logos, categories };
+}
+
+export function buildCountryCodeLookup(countries = []) {
+  const lookup = new Map();
+  for (const c of countries) {
+    if (c && c.code && c.name) lookup.set(String(c.name).toLowerCase(), String(c.code).toUpperCase());
+  }
+  lookup.set('usa', 'US');
+  lookup.set('uk', 'GB');
+  return lookup;
+}
+
+async function fetchTextWithTimeout(url, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'KinoVault/1.1' } });
+    if (!res.ok) throw new Error(`Playlist request failed with status ${res.status}`);
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadExtraPlaylists(countries) {
+  const lookup = buildCountryCodeLookup(countries);
+  const results = await Promise.all(
+    EXTRA_PLAYLIST_SOURCES.map((source) =>
+      fetchTextWithTimeout(source.url)
+        .then((text) => parseM3uPlaylist(text, source, lookup))
+        .catch(() => null)
+    )
+  );
+  const merged = { channels: [], streams: [], logos: [], categories: [] };
+  for (const result of results) {
+    if (!result) continue;
+    merged.channels.push(...result.channels);
+    merged.streams.push(...result.streams);
+    merged.logos.push(...result.logos);
+    merged.categories.push(...result.categories);
+  }
+  return merged;
+}
+
 export async function getLiveChannelCatalog(forceRefresh = false) {
   if (!forceRefresh) {
     const cached = liveCache.get('catalog');
@@ -379,8 +552,15 @@ export async function getLiveChannelCatalog(forceRefresh = false) {
     fetchJsonWithTimeout(`${IPTV_API_BASE}/categories.json`, {}, 15000, 1).catch(() => []),
     fetchJsonWithTimeout(`${IPTV_API_BASE}/countries.json`, {}, 15000, 1).catch(() => [])
   ]);
+  const extra = await loadExtraPlaylists(countries);
 
-  const catalog = buildLiveChannelCatalog({ channels, streams, logos, categories, countries });
+  const catalog = buildLiveChannelCatalog({
+    channels: [...channels, ...extra.channels],
+    streams: [...streams, ...extra.streams],
+    logos: [...logos, ...extra.logos],
+    categories: [...categories, ...extra.categories],
+    countries
+  });
   liveCache.set('catalog', catalog, CATALOG_TTL_MS);
   return catalog;
 }
