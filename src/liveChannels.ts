@@ -6,8 +6,30 @@ import type {
   LiveStreamSource
 } from './types';
 
-const IPTV_API_BASE = 'https://iptv-org.github.io/api';
 const CATALOG_TTL_MS = 30 * 60 * 1000;
+
+const KNOWN_COUNTRIES: RawCountry[] = [
+  { code: 'AR', name: 'Argentina' },
+  { code: 'AT', name: 'Austria' },
+  { code: 'AU', name: 'Australia' },
+  { code: 'BR', name: 'Brazil' },
+  { code: 'CA', name: 'Canada' },
+  { code: 'CH', name: 'Switzerland' },
+  { code: 'CL', name: 'Chile' },
+  { code: 'DE', name: 'Germany' },
+  { code: 'DK', name: 'Denmark' },
+  { code: 'ES', name: 'Spain' },
+  { code: 'FR', name: 'France' },
+  { code: 'GB', name: 'United Kingdom' },
+  { code: 'IN', name: 'India' },
+  { code: 'IT', name: 'Italy' },
+  { code: 'KR', name: 'South Korea' },
+  { code: 'MX', name: 'Mexico' },
+  { code: 'NO', name: 'Norway' },
+  { code: 'NZ', name: 'New Zealand' },
+  { code: 'SE', name: 'Sweden' },
+  { code: 'US', name: 'United States' }
+];
 
 interface RawChannel {
   id?: string;
@@ -132,24 +154,6 @@ function normalizeUrl(raw: unknown): string {
     return parsed.toString();
   } catch {
     return '';
-  }
-}
-
-async function fetchJson<T>(url: string, signal?: AbortSignal, timeoutMs = 15000): Promise<T> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  const onCallerAbort = () => controller.abort();
-  signal?.addEventListener('abort', onCallerAbort, { once: true });
-
-  try {
-    const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
-    if (!res.ok) {
-      throw new Error(`Live TV directory request failed (${res.status})`);
-    }
-    return (await res.json()) as T;
-  } finally {
-    window.clearTimeout(timer);
-    signal?.removeEventListener('abort', onCallerAbort);
   }
 }
 
@@ -324,7 +328,7 @@ function buildIndexedCatalog(
 
   const now = Date.now();
   return {
-    provider: 'iptv-org + Free-TV + Pluto TV + Samsung TV Plus + Plex + Roku + Tubi',
+    provider: 'Pluto TV + Samsung TV Plus + Plex Live TV + The Roku Channel',
     total: indexed.length,
     channels: indexed,
     categories: categoryList,
@@ -352,7 +356,6 @@ const FAST_PLAYLIST_BASE = 'https://raw.githubusercontent.com/BuddyChewChew/app-
 const RESOLVED_PLAYLIST_BASE = `${import.meta.env.BASE_URL}live`;
 
 const EXTRA_PLAYLIST_SOURCES: ExtraPlaylistSource[] = [
-  { id: 'free-tv', name: 'Free-TV', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8' },
   { id: 'pluto-tv', name: 'Pluto TV', url: `${FAST_PLAYLIST_BASE}/plutotv_all.m3u` },
   { id: 'samsung-tv-plus', name: 'Samsung TV Plus', url: `${RESOLVED_PLAYLIST_BASE}/samsungtvplus_all.m3u` },
   { id: 'plex', name: 'Plex Live TV', url: `${FAST_PLAYLIST_BASE}/plex_all.m3u` },
@@ -428,6 +431,7 @@ function buildCountryCodeLookup(countries: RawCountry[]): Map<string, string> {
   }
   lookup.set('usa', 'US');
   lookup.set('uk', 'GB');
+  lookup.set('nz', 'NZ');
   return lookup;
 }
 
@@ -686,21 +690,17 @@ async function ensureStaticCatalog(forceRefresh: boolean, signal?: AbortSignal):
     return inFlightCatalogPromise;
   }
 
-  const loadPromise = Promise.all([
-    fetchJson<RawChannel[]>(`${IPTV_API_BASE}/channels.json`, signal),
-    fetchJson<RawStream[]>(`${IPTV_API_BASE}/streams.json`, signal),
-    fetchJson<RawLogo[]>(`${IPTV_API_BASE}/logos.json`, signal).catch(() => [] as RawLogo[]),
-    fetchJson<RawCategory[]>(`${IPTV_API_BASE}/categories.json`, signal).catch(() => [] as RawCategory[]),
-    fetchJson<RawCountry[]>(`${IPTV_API_BASE}/countries.json`, signal).catch(() => [] as RawCountry[])
-  ])
-    .then(async ([channels, streams, logos, categories, countries]) => {
-      const extra = await loadExtraPlaylists(countries, signal);
+  const loadPromise = loadExtraPlaylists(KNOWN_COUNTRIES, signal)
+    .then((extra) => {
+      if (extra.channels.length === 0) {
+        throw new Error('Unable to load live TV playlists.');
+      }
       const built = buildIndexedCatalog(
-        [...channels, ...extra.channels],
-        [...streams, ...extra.streams],
-        [...logos, ...extra.logos],
-        [...categories, ...extra.categories],
-        countries
+        extra.channels,
+        extra.streams,
+        extra.logos,
+        extra.categories,
+        KNOWN_COUNTRIES
       );
       staticCatalogCache = built;
       return built;

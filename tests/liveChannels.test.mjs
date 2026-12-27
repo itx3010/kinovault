@@ -174,7 +174,7 @@ describe('live stream proxy safety and m3u8 rewriting', () => {
       assert.ok(data.total > 1000, `Expected >1000 live channels, got ${data.total}`);
       assert.equal(data.channels.length, 12);
       assert.ok(data.categories.length > 5);
-      assert.ok(data.countries.length > 20);
+      assert.ok(data.countries.length >= 10);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
@@ -218,11 +218,9 @@ describe('Cloudflare Worker live stream proxy', () => {
 });
 
 describe('extra M3U playlist sources', () => {
-  it('registers every FAST and Free-TV source', () => {
+  it('registers every BuddyChewChew FAST source without iptv-org or Free-TV', () => {
     const ids = EXTRA_PLAYLIST_SOURCES.map((s) => s.id);
-    for (const id of ['free-tv', 'pluto-tv', 'samsung-tv-plus', 'plex', 'roku']) {
-      assert.ok(ids.includes(id), id);
-    }
+    assert.deepEqual(ids.sort(), ['plex', 'pluto-tv', 'roku', 'samsung-tv-plus']);
   });
 
   it('rewrites jmp2.uk Pluto redirects to a CORS-enabled stitcher URL and leaves other links alone', () => {

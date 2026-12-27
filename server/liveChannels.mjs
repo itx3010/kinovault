@@ -1,9 +1,31 @@
 import { randomUUID } from 'node:crypto';
-import { TtlCache, fetchJsonWithTimeout } from './cache.mjs';
+import { TtlCache } from './cache.mjs';
 
-const IPTV_API_BASE = 'https://iptv-org.github.io/api';
 const CATALOG_TTL_MS = 30 * 60 * 1000;
 const liveCache = new TtlCache(CATALOG_TTL_MS, 8);
+
+const KNOWN_COUNTRIES = [
+  { code: 'AR', name: 'Argentina' },
+  { code: 'AT', name: 'Austria' },
+  { code: 'AU', name: 'Australia' },
+  { code: 'BR', name: 'Brazil' },
+  { code: 'CA', name: 'Canada' },
+  { code: 'CH', name: 'Switzerland' },
+  { code: 'CL', name: 'Chile' },
+  { code: 'DE', name: 'Germany' },
+  { code: 'DK', name: 'Denmark' },
+  { code: 'ES', name: 'Spain' },
+  { code: 'FR', name: 'France' },
+  { code: 'GB', name: 'United Kingdom' },
+  { code: 'IN', name: 'India' },
+  { code: 'IT', name: 'Italy' },
+  { code: 'KR', name: 'South Korea' },
+  { code: 'MX', name: 'Mexico' },
+  { code: 'NO', name: 'Norway' },
+  { code: 'NZ', name: 'New Zealand' },
+  { code: 'SE', name: 'Sweden' },
+  { code: 'US', name: 'United States' }
+];
 
 const QUALITY_RANK = {
   '2160p': 6,
@@ -310,7 +332,7 @@ export function buildLiveChannelCatalog({
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 
   return {
-    provider: 'iptv-org + Free-TV + Pluto TV + Samsung TV Plus + Plex + Roku + Tubi',
+    provider: 'Pluto TV + Samsung TV Plus + Plex Live TV + The Roku Channel',
     total: list.length,
     channels: list,
     categories: categoryList,
@@ -390,7 +412,6 @@ export function queryLiveChannels(catalog, options = {}) {
 const FAST_PLAYLIST_BASE = 'https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists';
 
 export const EXTRA_PLAYLIST_SOURCES = [
-  { id: 'free-tv', name: 'Free-TV', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8' },
   { id: 'pluto-tv', name: 'Pluto TV', url: `${FAST_PLAYLIST_BASE}/plutotv_all.m3u` },
   { id: 'samsung-tv-plus', name: 'Samsung TV Plus', url: `${FAST_PLAYLIST_BASE}/samsungtvplus_all.m3u` },
   { id: 'plex', name: 'Plex Live TV', url: `${FAST_PLAYLIST_BASE}/plex_all.m3u` },
@@ -538,13 +559,14 @@ export function parseM3uPlaylist(text, source, countryCodeByName = new Map()) {
   return { channels, streams, logos, categories };
 }
 
-export function buildCountryCodeLookup(countries = []) {
+export function buildCountryCodeLookup(countries = KNOWN_COUNTRIES) {
   const lookup = new Map();
   for (const c of countries) {
     if (c && c.code && c.name) lookup.set(String(c.name).toLowerCase(), String(c.code).toUpperCase());
   }
   lookup.set('usa', 'US');
   lookup.set('uk', 'GB');
+  lookup.set('nz', 'NZ');
   return lookup;
 }
 
@@ -697,21 +719,17 @@ export async function getLiveChannelCatalog(forceRefresh = false) {
     if (cached) return cached;
   }
 
-  const [channels, streams, logos, categories, countries] = await Promise.all([
-    fetchJsonWithTimeout(`${IPTV_API_BASE}/channels.json`, {}, 15000, 2),
-    fetchJsonWithTimeout(`${IPTV_API_BASE}/streams.json`, {}, 15000, 2),
-    fetchJsonWithTimeout(`${IPTV_API_BASE}/logos.json`, {}, 15000, 2).catch(() => []),
-    fetchJsonWithTimeout(`${IPTV_API_BASE}/categories.json`, {}, 15000, 1).catch(() => []),
-    fetchJsonWithTimeout(`${IPTV_API_BASE}/countries.json`, {}, 15000, 1).catch(() => [])
-  ]);
-  const extra = await loadExtraPlaylists(countries);
+  const extra = await loadExtraPlaylists(KNOWN_COUNTRIES);
+  if (extra.channels.length === 0) {
+    throw new Error('Unable to load live TV playlists.');
+  }
 
   const catalog = buildLiveChannelCatalog({
-    channels: [...channels, ...extra.channels],
-    streams: [...streams, ...extra.streams],
-    logos: [...logos, ...extra.logos],
-    categories: [...categories, ...extra.categories],
-    countries
+    channels: extra.channels,
+    streams: extra.streams,
+    logos: extra.logos,
+    categories: extra.categories,
+    countries: KNOWN_COUNTRIES
   });
   liveCache.set('catalog', catalog, CATALOG_TTL_MS);
   return catalog;

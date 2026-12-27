@@ -45,9 +45,7 @@ const PLATFORM_SOURCE_ORDER = [
   'pluto-tv',
   'samsung-tv-plus',
   'plex',
-  'free-tv',
-  'roku',
-  'tubi'
+  'roku'
 ];
 const PLATFORM_SOURCE_SET = new Set(PLATFORM_SOURCE_ORDER);
 
@@ -805,7 +803,7 @@ export function LiveTvView({
                 }
               }
             }}
-            placeholder="Search 18,000+ channels, networks, countries..."
+            placeholder="Search live channels, networks, countries..."
             aria-label="Search live TV channels"
             className="live-search-input"
           />
