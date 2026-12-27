@@ -6,6 +6,7 @@ import {
   EXTRA_PLAYLIST_SOURCES,
   isSafeUpstreamUrl,
   parseM3uPlaylist,
+  toBrowserPlayableUrl,
   queryLiveChannels,
   rewriteM3u8Playlist
 } from '../server/liveChannels.mjs';
@@ -218,9 +219,19 @@ describe('Cloudflare Worker live stream proxy', () => {
 describe('extra M3U playlist sources', () => {
   it('registers every FAST and Free-TV source', () => {
     const ids = EXTRA_PLAYLIST_SOURCES.map((s) => s.id);
-    for (const id of ['free-tv', 'pluto-tv', 'samsung-tv-plus', 'plex', 'roku', 'tubi']) {
+    for (const id of ['free-tv', 'pluto-tv', 'samsung-tv-plus', 'plex', 'roku']) {
       assert.ok(ids.includes(id), id);
     }
+  });
+
+  it('rewrites jmp2.uk Pluto redirects to a CORS-enabled stitcher URL and leaves other links alone', () => {
+    const rewritten = toBrowserPlayableUrl('https://jmp2.uk/plu-638e10de75c3a30007092693.m3u8', 'session-1');
+    const parsed = new URL(rewritten);
+    assert.equal(parsed.hostname, 'service-stitcher.clusters.pluto.tv');
+    assert.equal(parsed.pathname, '/stitch/hls/channel/638e10de75c3a30007092693/master.m3u8');
+    assert.equal(parsed.searchParams.get('deviceId'), 'session-1');
+    assert.equal(parsed.searchParams.get('sid'), 'session-1');
+    assert.equal(toBrowserPlayableUrl('https://cdn.example.com/a.m3u8'), 'https://cdn.example.com/a.m3u8');
   });
 
   it('parses EXTINF entries, maps countries, merges duplicate names, and drops YouTube/Twitch links', () => {

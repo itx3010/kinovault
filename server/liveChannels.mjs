@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { TtlCache, fetchJsonWithTimeout } from './cache.mjs';
 
 const IPTV_API_BASE = 'https://iptv-org.github.io/api';
@@ -373,9 +374,29 @@ export const EXTRA_PLAYLIST_SOURCES = [
   { id: 'pluto-tv', name: 'Pluto TV', url: `${FAST_PLAYLIST_BASE}/plutotv_all.m3u` },
   { id: 'samsung-tv-plus', name: 'Samsung TV Plus', url: `${FAST_PLAYLIST_BASE}/samsungtvplus_all.m3u` },
   { id: 'plex', name: 'Plex Live TV', url: `${FAST_PLAYLIST_BASE}/plex_all.m3u` },
-  { id: 'roku', name: 'The Roku Channel', url: `${FAST_PLAYLIST_BASE}/roku_all.m3u` },
-  { id: 'tubi', name: 'Tubi Live', url: `${FAST_PLAYLIST_BASE}/tubi_all.m3u` }
+  { id: 'roku', name: 'The Roku Channel', url: `${FAST_PLAYLIST_BASE}/roku_all.m3u` }
 ];
+
+const PLUTO_REDIRECT_PATTERN = /^https:\/\/jmp2\.uk\/plu-([0-9a-f]{24})\.m3u8$/i;
+const plutoSessionId = randomUUID();
+
+export function toBrowserPlayableUrl(url, sessionId = plutoSessionId) {
+  const pluto = PLUTO_REDIRECT_PATTERN.exec(url || '');
+  if (!pluto) return url;
+  const params = new URLSearchParams({
+    appName: 'web',
+    appVersion: 'unknown',
+    deviceDNT: '0',
+    deviceId: sessionId,
+    deviceMake: 'Chrome',
+    deviceModel: 'web',
+    deviceType: 'web',
+    deviceVersion: 'unknown',
+    serverSideAds: 'false',
+    sid: sessionId
+  });
+  return `https://service-stitcher.clusters.pluto.tv/stitch/hls/channel/${pluto[1]}/master.m3u8?${params}`;
+}
 
 const UNPLAYABLE_HOST_PATTERN = /(^|\.)(youtube\.com|youtu\.be|twitch\.tv|dailymotion\.com|facebook\.com)$/i;
 const CIRCLED_MARKER_PATTERN = /[\u24B6-\u24E9]/g;
@@ -440,7 +461,7 @@ export function parseM3uPlaylist(text, source, countryCodeByName = new Map()) {
 
     const entry = pending;
     pending = null;
-    const url = normalizeUrl(line);
+    const url = toBrowserPlayableUrl(normalizeUrl(line));
     if (!url || !isPlayableExtraUrl(url)) continue;
 
     const rawTitle = entry.title || entry.attrs['tvg-name'] || '';

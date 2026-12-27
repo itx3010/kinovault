@@ -7,3 +7,5 @@ server/servers.json
 *.log
 release/
 electron/models/*.onnx
+
+public/live/
