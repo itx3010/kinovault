@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { TtlCache } from './cache.mjs';
+
+const RESOLVED_LIVE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'live');
 
 const CATALOG_TTL_MS = 30 * 60 * 1000;
 const liveCache = new TtlCache(CATALOG_TTL_MS, 8);
@@ -713,23 +718,44 @@ async function loadExtraPlaylists(countries) {
   return merged;
 }
 
+async function loadVerifiedIptvOrg() {
+  try {
+    const raw = await readFile(path.join(RESOLVED_LIVE_DIR, 'iptv_org_verified.json'), 'utf8');
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data?.streams) || data.streams.length === 0) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function getLiveChannelCatalog(forceRefresh = false) {
   if (!forceRefresh) {
     const cached = liveCache.get('catalog');
     if (cached) return cached;
   }
 
-  const extra = await loadExtraPlaylists(KNOWN_COUNTRIES);
-  if (extra.channels.length === 0) {
+  const [verifiedIptv, extra] = await Promise.all([
+    loadVerifiedIptvOrg(),
+    loadExtraPlaylists(KNOWN_COUNTRIES)
+  ]);
+
+  const mergedCountries = [...KNOWN_COUNTRIES, ...(verifiedIptv?.countries || [])];
+  const mergedChannels = [...(verifiedIptv?.channels || []), ...extra.channels];
+  const mergedStreams = [...(verifiedIptv?.streams || []), ...extra.streams];
+  const mergedLogos = [...(verifiedIptv?.logos || []), ...extra.logos];
+  const mergedCategories = [...(verifiedIptv?.categories || []), ...extra.categories];
+
+  if (mergedStreams.length === 0) {
     throw new Error('Unable to load live TV playlists.');
   }
 
   const catalog = buildLiveChannelCatalog({
-    channels: extra.channels,
-    streams: extra.streams,
-    logos: extra.logos,
-    categories: extra.categories,
-    countries: KNOWN_COUNTRIES
+    channels: mergedChannels,
+    streams: mergedStreams,
+    logos: mergedLogos,
+    categories: mergedCategories,
+    countries: mergedCountries
   });
   liveCache.set('catalog', catalog, CATALOG_TTL_MS);
   return catalog;

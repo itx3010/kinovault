@@ -681,6 +681,36 @@ async function loadExtraPlaylists(countries: RawCountry[], signal?: AbortSignal)
   return merged;
 }
 
+interface VerifiedIptvPayload {
+  channels?: RawChannel[];
+  streams?: RawStream[];
+  logos?: RawLogo[];
+  categories?: RawCategory[];
+  countries?: RawCountry[];
+}
+
+async function loadVerifiedIptvOrg(signal?: AbortSignal): Promise<VerifiedIptvPayload | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 15000);
+  const onCallerAbort = () => controller.abort();
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+  try {
+    const res = await fetch(`${RESOLVED_PLAYLIST_BASE}/iptv_org_verified.json`, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' }
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as VerifiedIptvPayload;
+    if (!Array.isArray(data?.streams) || data.streams.length === 0) return null;
+    return data;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
 async function ensureStaticCatalog(forceRefresh: boolean, signal?: AbortSignal): Promise<LiveCatalogCache> {
   if (!forceRefresh && staticCatalogCache && Date.now() < staticCatalogCache.expiresAt) {
     return staticCatalogCache;
@@ -690,17 +720,26 @@ async function ensureStaticCatalog(forceRefresh: boolean, signal?: AbortSignal):
     return inFlightCatalogPromise;
   }
 
-  const loadPromise = loadExtraPlaylists(KNOWN_COUNTRIES, signal)
-    .then((extra) => {
-      if (extra.channels.length === 0) {
+  const loadPromise = Promise.all([
+    loadVerifiedIptvOrg(signal),
+    loadExtraPlaylists(KNOWN_COUNTRIES, signal)
+  ])
+    .then(([verifiedIptv, extra]) => {
+      const mergedCountries = [...KNOWN_COUNTRIES, ...(verifiedIptv?.countries || [])];
+      const mergedChannels = [...(verifiedIptv?.channels || []), ...extra.channels];
+      const mergedStreams = [...(verifiedIptv?.streams || []), ...extra.streams];
+      const mergedLogos = [...(verifiedIptv?.logos || []), ...extra.logos];
+      const mergedCategories = [...(verifiedIptv?.categories || []), ...extra.categories];
+
+      if (mergedStreams.length === 0) {
         throw new Error('Unable to load live TV playlists.');
       }
       const built = buildIndexedCatalog(
-        extra.channels,
-        extra.streams,
-        extra.logos,
-        extra.categories,
-        KNOWN_COUNTRIES
+        mergedChannels,
+        mergedStreams,
+        mergedLogos,
+        mergedCategories,
+        mergedCountries
       );
       staticCatalogCache = built;
       return built;

@@ -42,6 +42,7 @@ const PAGE_SIZE = 48;
 const SEARCH_DEBOUNCE_MS = 220;
 
 const PLATFORM_SOURCE_ORDER = [
+  'iptv-org',
   'pluto-tv',
   'samsung-tv-plus',
   'plex',
