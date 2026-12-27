@@ -117,7 +117,8 @@ export function LiveChannelModal({
   const proxiedUrl = activeStream ? buildLiveProxiedUrl(activeStream.url, liveProxyUrl, isStaticMode) : null;
   const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
   const requiresProxyForMixedContent = Boolean(activeStream && isHttpsPage && !activeStream.https);
-  const effectiveUseProxy = Boolean(proxiedUrl && (useProxy || requiresProxyForMixedContent));
+  const requiresProxyForRedirector = Boolean(activeStream && /^https?:\/\/jmp2\.uk\//i.test(activeStream.url));
+  const effectiveUseProxy = Boolean(proxiedUrl && (useProxy || requiresProxyForMixedContent || requiresProxyForRedirector));
   const playbackUrl = activeStream ? (effectiveUseProxy && proxiedUrl ? proxiedUrl : activeStream.url) : '';
 
   const currentIndex = useMemo(

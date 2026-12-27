@@ -32,12 +32,31 @@ function isDirectHlsUrl(url) {
   return /\.m3u8(\?|$)/i.test(String(url || ''));
 }
 
+const DEAD_UPSTREAM_HOST_PATTERN = /(^|\.)(cdn\.omxx\.net|stream\.ottlive\.co\.in)$|^31\.148\.48\.15$/i;
+
+function isDeadUpstreamUrl(url) {
+  try {
+    return DEAD_UPSTREAM_HOST_PATTERN.test(new URL(url).hostname);
+  } catch {
+    return true;
+  }
+}
+
+function isRedirectorUrl(url) {
+  try {
+    return new URL(url).hostname.toLowerCase() === 'jmp2.uk';
+  } catch {
+    return false;
+  }
+}
+
 function streamBrowserScore(stream) {
   let score = 0;
   if (stream.https) score += 100;
   if (!stream.userAgent && !stream.referrer) score += 60;
   if (isDirectHlsUrl(stream.url)) score += 40;
   if (!isPenalizedLabel(stream.labels)) score += 20;
+  if (isRedirectorUrl(stream.url)) score -= 80;
   score += Math.max(0, qualityScore(stream.quality));
   return score;
 }
@@ -161,8 +180,9 @@ export function buildLiveChannelCatalog({
 
   for (const stream of streams) {
     if (!stream) continue;
-    const url = normalizeUrl(stream.url);
-    if (!url) continue;
+    const rawUrl = normalizeUrl(stream.url);
+    if (!rawUrl || isDeadUpstreamUrl(rawUrl)) continue;
+    const url = toBrowserPlayableUrl(rawUrl);
 
     const rawChannelId = typeof stream.channel === 'string' && stream.channel.trim() ? stream.channel.trim() : '';
     const matched = rawChannelId ? channelMap.get(rawChannelId) : null;

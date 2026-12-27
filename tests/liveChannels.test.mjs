@@ -309,4 +309,23 @@ describe('extra M3U playlist sources', () => {
     assert.equal(parsed.streams[0].quality, '1080p');
     assert.equal(parsed.logos[0].url, 'https://provider-static.plex.tv/glory.png');
   });
+
+  it('drops known dead 401/404 upstream hosts and rewrites iptv-org Pluto jmp2.uk feeds in catalog build', () => {
+    const built = buildLiveChannelCatalog({
+      channels: [
+        { id: 'DeadChan.qa', name: 'Dead Channel', country: 'QA', categories: ['sports'] },
+        { id: 'PlutoChan.us', name: 'Pluto Channel', country: 'US', categories: ['movies'] }
+      ],
+      streams: [
+        { channel: 'DeadChan.qa', url: 'http://edge02.cdn.omxx.net/live/ar/qa/bein/index.m3u8', quality: '1080p' },
+        { channel: 'PlutoChan.us', url: 'https://jmp2.uk/plu-638e10de75c3a30007092693.m3u8', quality: '720p' }
+      ],
+      countries: [{ code: 'QA', name: 'Qatar' }, { code: 'US', name: 'United States' }]
+    });
+
+    assert.equal(built.channels.some((c) => c.id === 'DeadChan.qa'), false);
+    const pluto = built.channels.find((c) => c.id === 'PlutoChan.us');
+    assert.ok(pluto);
+    assert.match(pluto.streams[0].url, /^https:\/\/service-stitcher\.clusters\.pluto\.tv\//);
+  });
 });
