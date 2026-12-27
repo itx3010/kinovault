@@ -500,14 +500,151 @@ async function fetchText(url: string, signal?: AbortSignal, timeoutMs = 20000): 
   }
 }
 
+interface RawPlexMedia {
+  drm?: boolean;
+  Part?: Array<{ key?: string }>;
+}
+
+interface RawPlexChannel {
+  id?: string;
+  slug?: string;
+  title?: string;
+  thumb?: string;
+  hidden?: boolean;
+  isHd?: boolean;
+  Media?: RawPlexMedia[];
+}
+
+interface RawPlexLineupResponse {
+  MediaContainer?: {
+    Channel?: RawPlexChannel[];
+  };
+}
+
+const PLEX_ANON_URL = 'https://clients.plex.tv/api/v2/users/anonymous';
+const PLEX_EPG_BASE = 'https://epg.provider.plex.tv';
+
+function parsePlexLineupChannels(payload: RawPlexLineupResponse, token: string): ParsedPlaylist {
+  const source: ExtraPlaylistSource = { id: 'plex', name: 'Plex Live TV', url: '' };
+  const result: ParsedPlaylist = {
+    channels: [],
+    streams: [],
+    logos: [],
+    categories: [{ id: source.id, name: source.name }]
+  };
+  const list = payload?.MediaContainer?.Channel;
+  if (!Array.isArray(list) || !token) return result;
+
+  const seenChannels = new Set<string>();
+  const encodedToken = encodeURIComponent(token);
+
+  for (const ch of list) {
+    if (!ch || ch.hidden) continue;
+    const name = typeof ch.title === 'string' ? ch.title.trim() : '';
+    const slug = slugify(ch.slug || name);
+    if (!name || !slug) continue;
+
+    const mediaList = Array.isArray(ch.Media) ? ch.Media : [];
+    const playableUrls: string[] = [];
+    for (const media of mediaList) {
+      if (!media || media.drm) continue;
+      const partKey = media.Part?.[0]?.key;
+      if (typeof partKey !== 'string' || !partKey.trim()) continue;
+      const base = partKey.startsWith('http') ? partKey.trim() : `${PLEX_EPG_BASE}${partKey.trim()}`;
+      const sep = base.includes('?') ? '&' : '?';
+      const url = normalizeUrl(`${base}${sep}X-Plex-Token=${encodedToken}`);
+      if (url) playableUrls.push(url);
+    }
+    if (playableUrls.length === 0) continue;
+
+    const channelId = `plex:${slug}`;
+    if (!seenChannels.has(channelId)) {
+      seenChannels.add(channelId);
+      result.channels.push({
+        id: channelId,
+        name,
+        alt_names: [source.name],
+        network: source.name,
+        country: undefined,
+        categories: [source.id],
+        is_nsfw: false,
+        website: null
+      });
+      const logoUrl = normalizeUrl(ch.thumb);
+      if (logoUrl) result.logos.push({ channel: channelId, in_use: true, url: logoUrl });
+    }
+
+    const quality = ch.isHd ? '1080p' : null;
+    for (const url of playableUrls) {
+      result.streams.push({
+        channel: channelId,
+        title: name,
+        url,
+        quality,
+        labels: [],
+        referrer: null,
+        user_agent: null
+      });
+    }
+  }
+
+  return result;
+}
+
+async function loadPlexLiveChannels(signal?: AbortSignal): Promise<ParsedPlaylist | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 15000);
+  const onCallerAbort = () => controller.abort();
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  try {
+    const authParams = new URLSearchParams({
+      'X-Plex-Client-Identifier': plutoSessionId,
+      'X-Plex-Product': 'Plex Web',
+      'X-Plex-Version': '4.140.0',
+      'X-Plex-Platform': 'Chrome'
+    });
+    const authRes = await fetch(`${PLEX_ANON_URL}?${authParams}`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' }
+    });
+    if (!authRes.ok) return null;
+    const authJson = (await authRes.json()) as { authToken?: string };
+    const token = typeof authJson?.authToken === 'string' ? authJson.authToken.trim() : '';
+    if (!token) return null;
+
+    const lineupRes = await fetch(
+      `${PLEX_EPG_BASE}/lineups/plex/channels?X-Plex-Token=${encodeURIComponent(token)}`,
+      {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' }
+      }
+    );
+    if (!lineupRes.ok) return null;
+    const lineupJson = (await lineupRes.json()) as RawPlexLineupResponse;
+    const parsed = parsePlexLineupChannels(lineupJson, token);
+    return parsed.channels.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
 async function loadExtraPlaylists(countries: RawCountry[], signal?: AbortSignal): Promise<ParsedPlaylist> {
   const lookup = buildCountryCodeLookup(countries);
   const results = await Promise.all(
-    EXTRA_PLAYLIST_SOURCES.map((source) =>
-      fetchText(source.url, signal)
+    EXTRA_PLAYLIST_SOURCES.map(async (source) => {
+      if (source.id === 'plex') {
+        const livePlex = await loadPlexLiveChannels(signal);
+        if (livePlex) return livePlex;
+      }
+      return fetchText(source.url, signal)
         .then((text) => parseM3uPlaylist(text, source, lookup))
-        .catch(() => null)
-    )
+        .catch(() => null);
+    })
   );
   const merged: ParsedPlaylist = { channels: [], streams: [], logos: [], categories: [] };
   for (const result of results) {

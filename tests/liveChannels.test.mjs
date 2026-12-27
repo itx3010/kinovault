@@ -6,6 +6,7 @@ import {
   EXTRA_PLAYLIST_SOURCES,
   isSafeUpstreamUrl,
   parseM3uPlaylist,
+  parsePlexLineupChannels,
   toBrowserPlayableUrl,
   queryLiveChannels,
   rewriteM3u8Playlist
@@ -262,5 +263,50 @@ describe('extra M3U playlist sources', () => {
     assert.equal(merged.streams.length, 2);
     assert.equal(merged.logoUrl, 'https://img.example.com/a.png');
     assert.ok(catalog.categories.some((c) => c.id === 'pluto-tv' && c.name === 'Pluto TV'));
+  });
+
+  it('parses Plex live lineup channels, skips hidden and DRM feeds, and attaches the anonymous token', () => {
+    const parsed = parsePlexLineupChannels(
+      {
+        MediaContainer: {
+          Channel: [
+            {
+              slug: 'glory-kickboxing',
+              title: 'GLORY Kickboxing',
+              thumb: 'https://provider-static.plex.tv/glory.png',
+              isHd: true,
+              hidden: false,
+              Media: [
+                { drm: true, Part: [{ key: '/library/parts/drm-only.m3u8' }] },
+                { drm: false, Part: [{ key: '/library/parts/abc-123.m3u8' }] }
+              ]
+            },
+            {
+              slug: 'hidden-chan',
+              title: 'Hidden Channel',
+              hidden: true,
+              Media: [{ drm: false, Part: [{ key: '/library/parts/hidden.m3u8' }] }]
+            },
+            {
+              slug: 'drm-only',
+              title: 'DRM Only',
+              hidden: false,
+              Media: [{ drm: true, Part: [{ key: '/library/parts/locked.m3u8' }] }]
+            }
+          ]
+        }
+      },
+      'tok_123'
+    );
+
+    assert.equal(parsed.channels.length, 1);
+    assert.equal(parsed.channels[0].id, 'plex:glory-kickboxing');
+    assert.equal(parsed.streams.length, 1);
+    assert.equal(
+      parsed.streams[0].url,
+      'https://epg.provider.plex.tv/library/parts/abc-123.m3u8?X-Plex-Token=tok_123'
+    );
+    assert.equal(parsed.streams[0].quality, '1080p');
+    assert.equal(parsed.logos[0].url, 'https://provider-static.plex.tv/glory.png');
   });
 });
