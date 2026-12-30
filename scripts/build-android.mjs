@@ -99,11 +99,19 @@ function run(cmd, args, options = {}) {
   }
 }
 
+function resolveLiveProxyUrl() {
+  const fromEnv = (process.env.VITE_LIVE_PROXY_URL || '').trim();
+  if (fromEnv) return fromEnv;
+  const dotEnv = readEnvFile(join(ROOT, '.env'));
+  return (dotEnv.VITE_LIVE_PROXY_URL || '').trim();
+}
+
 const tmdbKey = resolveTmdbKey();
 if (!tmdbKey) {
   console.error('TMDB API key missing. Set VITE_TMDB_API_KEY or add TMDB_API_KEY to .env.');
   process.exit(1);
 }
+const liveProxyUrl = resolveLiveProxyUrl();
 
 const androidSdk = resolveAndroidSdk();
 if (!androidSdk) {
@@ -113,9 +121,14 @@ if (!androidSdk) {
 
 const javaHome = resolveJavaHome();
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-const version = pkg.version || '1.1.0';
+const version = pkg.version || '1.3.0';
 const npmCmd = IS_WIN ? 'npm.cmd' : 'npm';
 const gradlewCmd = IS_WIN ? join(ANDROID_DIR, 'gradlew.bat') : join(ANDROID_DIR, 'gradlew');
+
+const liveManifestPath = join(ROOT, 'public', 'live', 'iptv_org_verified.json');
+if (!existsSync(liveManifestPath) || process.argv.includes('--refresh-live')) {
+  run(process.execPath, [join(ROOT, 'scripts', 'resolve-fast-playlists.mjs')], { cwd: ROOT });
+}
 
 run(npmCmd, ['run', 'build'], {
   cwd: ROOT,
@@ -123,7 +136,8 @@ run(npmCmd, ['run', 'build'], {
     ...process.env,
     VITE_STATIC_MODE: 'true',
     VITE_PLATFORM: 'android',
-    VITE_TMDB_API_KEY: tmdbKey
+    VITE_TMDB_API_KEY: tmdbKey,
+    ...(liveProxyUrl ? { VITE_LIVE_PROXY_URL: liveProxyUrl } : {})
   }
 });
 
@@ -152,7 +166,7 @@ if (!existsSync(builtApk)) {
 }
 
 mkdirSync(RELEASE_DIR, { recursive: true });
-const outApk = join(RELEASE_DIR, `KinoVault-${version}-android.apk`);
+const outApk = join(RELEASE_DIR, `101-${version}-android.apk`);
 copyFileSync(builtApk, outApk);
 const sizeMb = (statSync(outApk).size / (1024 * 1024)).toFixed(2);
 console.log(`Built Android APK (${sizeMb} MB): ${outApk}`);

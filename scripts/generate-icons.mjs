@@ -6,11 +6,10 @@ import sharp from 'sharp';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const MARK_RED_GROUP = `
-  <rect x="244" y="236" width="114" height="552" rx="24" fill="url(#kv-red-grad)" />
-  <path d="M 388 476 L 578 248 Q 592 236 610 236 L 686 236 Q 704 236 694 254 L 486 502 Q 478 512 486 522 L 694 770 Q 704 788 686 788 L 610 788 Q 592 788 578 776 L 388 548 Q 374 532 374 512 Q 374 492 388 476 Z" fill="url(#kv-red-grad)" />
-  <path d="M 548 392 Q 548 368 568 380 L 772 496 Q 792 508 792 512 Q 792 516 772 528 L 568 644 Q 548 656 548 632 Z" fill="url(#kv-red-grad)" />
-  <path d="M 268 240 L 334 240 Q 354 240 354 260 L 354 266 Q 354 246 334 246 L 268 246 Q 248 246 248 266 L 248 260 Q 248 240 268 240 Z" fill="#FFFFFF" fill-opacity="0.13" />
-  <path d="M 552 384 Q 556 376 568 382 L 770 497 L 766 502 L 566 388 Q 556 383 552 390 Z" fill="#FFFFFF" fill-opacity="0.12" />
+  <rect x="186" y="262" width="104" height="500" rx="24" fill="url(#kv-red-grad)" />
+  <circle cx="512" cy="512" r="176" fill="none" stroke="url(#kv-red-grad)" stroke-width="76" />
+  <path d="M 476 446 Q 476 430 490 438 L 588 498 Q 602 507 602 512 Q 602 517 588 526 L 490 586 Q 476 594 476 578 Z" fill="#FFFFFF" />
+  <rect x="734" y="262" width="104" height="500" rx="24" fill="url(#kv-red-grad)" />
 `;
 
 const DEFS = `
@@ -129,4 +128,4 @@ for (const { dir, launcher, foreground } of androidMipmaps) {
   writeOut(`${base}/ic_launcher_foreground.png`, await renderPng(SVG_FOREGROUND, foreground));
 }
 
-console.log('Generated KinoVault icons for Web, Windows PC, and Android.');
+console.log('Generated 101 icons for Web, Windows PC, and Android.');

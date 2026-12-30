@@ -191,6 +191,7 @@ public final class LocalAssetServer {
         if (lower.endsWith(".woff")) return "font/woff";
         if (lower.endsWith(".vtt")) return "text/vtt; charset=utf-8";
         if (lower.endsWith(".srt")) return "text/plain; charset=utf-8";
+        if (lower.endsWith(".m3u") || lower.endsWith(".m3u8")) return "application/vnd.apple.mpegurl; charset=utf-8";
         return "application/octet-stream";
     }
 }
