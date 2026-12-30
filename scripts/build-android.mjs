@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -153,6 +154,10 @@ const gradleEnv = {
 if (javaHome) {
   gradleEnv.JAVA_HOME = javaHome;
   gradleEnv.PATH = `${join(javaHome, 'bin')}${IS_WIN ? ';' : ':'}${gradleEnv.PATH || ''}`;
+}
+
+if (!IS_WIN && existsSync(gradlewCmd)) {
+  chmodSync(gradlewCmd, 0o755);
 }
 
 run(gradlewCmd, ['assembleDebug', '--no-daemon'], {
