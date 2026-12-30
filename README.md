@@ -1,6 +1,6 @@
-# KinoVault
+# 101 (formerly KinoVault)
 
-Movie and TV discovery web app with unified TMDB catalog/search, IMDb-to-TMDB resolution, and a JSON-configurable multi-server 16:9 cinema player.
+Movie, TV, and Live TV streaming web and Android app with unified TMDB catalog/search, Netflix-style profiles, offline downloads, verified Live TV channels, and a JSON-configurable multi-server 16:9 cinema player.
 
 ## Live Demo (GitHub Pages)
 
@@ -9,6 +9,13 @@ Access the hosted web app directly at:
 
 - **TMDB catalog, search & IMDb resolver**: open Settings and paste your own TMDB API key — it is saved only in your browser's `localStorage` and never stored in the repository.
 - **Custom player sources**: configure `PLAYER_BASE_URL` or your own servers JSON in the browser-local settings dialog.
+
+## Android Downloads
+
+Get the latest APKs from [GitHub Releases (`v1.3.0`)](https://github.com/itx3010/kinovault/releases/tag/v1.3.0):
+
+- **Full Android & Android TV (`101-1.3.0-android.apk`, ~143 MB):** [Download Full APK](https://github.com/itx3010/kinovault/releases/download/v1.3.0/101-1.3.0-android.apk) — standalone build with bundled GeckoView (`com.itx3010.kinovault`).
+- **Lite Android (`KinoVault-Lite-1.2.1-android.apk`, ~1.9 MB):** [Download Lite APK](https://github.com/itx3010/kinovault/releases/download/v1.3.0/KinoVault-Lite-1.2.1-android.apk) — ultra-lightweight edition (`com.itx3010.kinovault.lite`, Android 5.0+) that installs side-by-side with the full app.
 
 ## Local Setup
 
